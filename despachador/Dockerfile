@@ -1,16 +1,7 @@
-# Despachador: lee el lote del volumen, lo reparte entre los trabajadores y
-# reporta el throughput.
-#
-# Se construye desde la raíz del repositorio, igual que el trabajador:
-#
-#   docker build -f despachador/Dockerfile -t despachador .
-#
-# El lote de 64 imágenes no se versiona (.gitignore excluye los .ppm), así
-# que el contenedor lo genera con el generador del motor la primera vez que
-# arranca. Por eso trae también una etapa de compilación, que solo produce
-# el binario de generar.
+# Despachador: reparte el lote entre los trabajadores y reporta el throughput.
+# Construir desde la raíz: docker build -f despachador/Dockerfile -t despachador .
 
-# --- Etapa 1: compilar el generador -----------------------------------------
+# Etapa 1: compilar el generador, con el que se crea el lote al arrancar.
 FROM python:3.12-slim-bookworm AS compilador
 
 RUN apt-get update \
@@ -21,7 +12,7 @@ WORKDIR /src/motor
 COPY motor/ ./
 RUN make clean && make generar
 
-# --- Etapa 2: la imagen que corre --------------------------------------------
+# Etapa 2: imagen final.
 FROM python:3.12-slim-bookworm
 
 WORKDIR /app
@@ -33,16 +24,13 @@ COPY --from=compilador /src/motor/generar /usr/local/bin/generar
 COPY despachador/ ./
 RUN chmod +x /app/preparar_lote.sh
 
-# /datos se crea aquí con el usuario del despachador como dueño: Docker copia
-# esos permisos al volumen la primera vez que lo monta, y sin esto el volumen
-# quedaría de root y el despachador no podría escribir el lote.
+# /datos con dueño despachador, para que el volumen no quede de root.
 RUN useradd --system --no-create-home despachador \
     && mkdir -p /datos \
     && chown despachador:despachador /datos
 USER despachador
 
-# Los valores por defecto del lote del enunciado. Compose y el ConfigMap los
-# sobrescriben.
+# Valores por defecto del lote; Compose y el ConfigMap los sobrescriben.
 ENV URL_TRABAJADOR=http://trabajador:8000 \
     CONCURRENCIA=8 \
     FILTROS=gris,gaussiano,sobel,otsu \
@@ -51,6 +39,5 @@ ENV URL_TRABAJADOR=http://trabajador:8000 \
     LADO=1024 \
     PYTHONUNBUFFERED=1
 
-# Primero se asegura de que el lote exista y después corre el despachador.
 ENTRYPOINT ["/app/preparar_lote.sh"]
 CMD ["python", "app.py"]

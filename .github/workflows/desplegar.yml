@@ -1,10 +1,6 @@
-# Construye, publica y despliega el servicio en cada cambio que entra a main.
-#
-# Configuración que vive en GitHub y no en el repositorio
-# (Settings > Secrets and variables > Actions). La escribe
-# deploy/nube/configurar-autenticacion.sh:
-#   secretos:  WIF_PROVIDER, GCP_SA
-#   variables: GCP_PROJECT, GCP_REGION, AR_REPO
+# Construye, publica y despliega en cada push a main.
+# Secretos: WIF_PROVIDER, GCP_SA. Variables: GCP_PROJECT, GCP_REGION, AR_REPO
+# (ver deploy/nube/configurar-autenticacion.sh).
 name: desplegar
 
 on:
@@ -14,37 +10,31 @@ on:
 
 env:
   REGION: ${{ vars.GCP_REGION }}
-  # REGION-docker.pkg.dev/PROYECTO/REPOSITORIO; cada imagen cuelga de aquí.
   REGISTRO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}
 
 jobs:
-  # PENDIENTE (Persona 2): job que compila el motor con -Wall -Wextra y corre
-  # `make test`. Cuando exista, `publicar` lo espera con `needs`.
+  # PENDIENTE (Persona 2): job de compilación y pruebas; publicar lo espera con needs.
 
   publicar:
     # needs: probar
-    # Mientras el proyecto de Google Cloud no esté configurado, el job se
-    # salta en lugar de fallar en cada push.
+    # Se salta mientras Google Cloud no esté configurado.
     if: vars.GCP_PROJECT != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # Permite pedirle a GitHub el token OIDC que Google Cloud cambia por
-      # credenciales temporales.
+      # Token OIDC para la federación de identidades.
       id-token: write
     steps:
       - uses: actions/checkout@v4
 
-      # PENDIENTE (Persona 2): construir las dos imágenes desde la raíz del
-      # repositorio, ya con el nombre con que se publican:
+      # PENDIENTE (Persona 2): construir las imágenes desde la raíz:
       #   docker build -f trabajador/Dockerfile  -t "$REGISTRO/trabajador:${{ github.sha }}" .
       #   docker build -f despachador/Dockerfile -t "$REGISTRO/despachador:${{ github.sha }}" .
 
       - name: Autenticarse en Google Cloud
         uses: google-github-actions/auth@v2
         with:
-          # Federación de identidades: no hay llave de cuenta de servicio en
-          # ningún lado, solo un token que dura lo que dura la corrida.
+          # Sin llave de cuenta de servicio: credenciales temporales.
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SA }}
 
@@ -59,8 +49,7 @@ jobs:
           done
 
       - name: Registrar el identificador de las imágenes
-        # El digest es la huella del contenido: junto con la etiqueta del
-        # commit, es la evidencia de qué imagen exacta quedó desplegada.
+        # El digest identifica la imagen exacta desplegada.
         run: |
           {
             echo "### Imágenes publicadas"
@@ -73,6 +62,5 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # PENDIENTE (Persona 4): get-credentials del clúster, poner la etiqueta
-      # ${{ github.sha }} en los manifiestos, kubectl apply -f deploy/nube/ y
-      # kubectl rollout status deployment/trabajador --timeout=300s.
+      # PENDIENTE (Persona 4): get-credentials, etiqueta ${{ github.sha }} en los
+      # manifiestos, kubectl apply y rollout status.

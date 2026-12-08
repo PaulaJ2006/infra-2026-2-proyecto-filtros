@@ -1,6 +1,4 @@
-# Las imágenes se construyen con la raíz como contexto. Todo lo que no
-# necesitan se queda fuera: el envío al daemon es más corto y un cambio en el
-# informe no invalida la caché de la construcción.
+# Lo que las imágenes no necesitan.
 .git
 .github
 docs
@@ -9,7 +7,7 @@ deploy
 *.pdf
 *.md
 
-# Binarios y archivos generados: el contenedor compila los suyos.
+# Binarios generados: el contenedor compila los suyos.
 motor/motor
 motor/comparar
 motor/generar
@@ -17,7 +15,7 @@ motor/arnes
 **/*.o
 **/__pycache__
 
-# Las imágenes de trabajo, menos las de prueba, que las pruebas necesitan.
+# Imágenes de trabajo, salvo las de prueba.
 **/*.ppm
 **/*.pgm
 !motor/tests/datos/*.ppm

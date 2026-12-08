@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
-# Mide el throughput del lote en GKE con 1 y con 3 réplicas del trabajador y
-# guarda la evidencia de kubectl en mediciones/nube/.
-#
-#   bash deploy/nube/medir.sh
-#
-# Supone que el flujo de Actions ya desplegó el servicio y que kubectl apunta
-# al clúster (gcloud container clusters get-credentials ...). No despliega
-# nada: solo cambia el número de réplicas, corre el Job del despachador y al
-# final deja las réplicas como dicen los manifiestos.
-#
-# Los nombres salen de los manifiestos; si cambian, se ajustan aquí:
+# Mide el throughput en GKE con 1 y 3 réplicas; evidencia en mediciones/nube/.
+# Requiere el servicio desplegado y kubectl apuntando al clúster.
 deployment="${DEPLOYMENT:-trabajador}"
 job="${JOB:-despachador}"
 manifiesto_job="${MANIFIESTO_JOB:-deploy/nube/despachador-job.yaml}"
@@ -21,7 +12,6 @@ evidencia="mediciones/nube"
 mkdir -p "$evidencia"
 
 registrar() {
-    # Corre una orden, la deja en el archivo con su encabezado y la muestra.
     local archivo="$1"
     shift
     {
@@ -47,8 +37,7 @@ for replicas in 1 3; do
     kubectl rollout status deployment "$deployment" --timeout=300s
     registrar "$corrida" kubectl get pods -l "app=$deployment" -o wide
 
-    # Un Job terminado no se vuelve a correr: se borra y se crea de nuevo.
-    # TRABAJADORES y ENTORNO solo viajan al reporte de servicio.csv.
+    # Un Job terminado no se reinicia: se recrea.
     kubectl delete job "$job" --ignore-not-found --wait=true
     kubectl set env --local -f "$manifiesto_job" -o yaml \
         TRABAJADORES="$replicas" ENTORNO=gke \
@@ -57,8 +46,7 @@ for replicas in 1 3; do
 
     registrar "$corrida" kubectl get job "$job" -o wide
     registrar "$corrida" kubectl logs "job/$job"
-    # Inicio y fin del Job según Kubernetes, para contrastar con lo que
-    # reporta el despachador. Incluye el arranque del contenedor.
+    # Tiempos del Job según Kubernetes, para contrastar.
     registrar "$corrida" kubectl get job "$job" \
         -o jsonpath='{"inicio: "}{.status.startTime}{"\nfin:    "}{.status.completionTime}{"\n"}'
 done

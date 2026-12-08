@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
-# Baja todo lo que cobra y deja la evidencia del apagado en
-# mediciones/nube/apagado.txt.
-#
-#   bash deploy/nube/apagar.sh <id-del-proyecto> <clúster> <ubicación>
-#
-# La ubicación es la región o la zona del clúster (p. ej. us-central1).
-#
-# El orden importa. El disco del PersistentVolumeClaim es un disco persistente
-# de Compute Engine, y borrar el clúster no siempre lo borra: un disco
-# huérfano sigue cobrando después de que el clúster desaparece. Por eso
-# primero se borran los recursos de Kubernetes, para que el aprovisionador
-# libere el disco, y al final se comprueba que no quedó ninguno.
+# Borra el clúster y deja la evidencia en mediciones/nube/apagado.txt.
+#   bash deploy/nube/apagar.sh <id-del-proyecto> <clúster> <región-o-zona>
+# Primero se borran los recursos de Kubernetes para liberar el disco del PVC,
+# que puede quedar huérfano (y cobrando) si solo se borra el clúster.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then

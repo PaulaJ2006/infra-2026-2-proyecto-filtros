@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
-# Configura la federación de identidades de carga de trabajo (Workload
-# Identity Federation) para que el flujo de GitHub Actions se autentique en
-# Google Cloud sin ninguna llave guardada.
-#
+# Configura Workload Identity Federation para que GitHub Actions se
+# autentique en Google Cloud sin llaves. Se corre una vez (es idempotente):
 #   bash deploy/nube/configurar-autenticacion.sh <id-del-proyecto> [dueño/repositorio]
-#
-# Se corre una sola vez, desde una terminal con `gcloud auth login` hecho. Se
-# puede repetir sin daño: lo que ya existe no se vuelve a crear.
-#
-# Qué queda creado:
-#   1. Un pool de identidades y un proveedor OIDC que confía en los tokens que
-#      GitHub emite, pero solo para este repositorio y la rama main.
-#   2. Una cuenta de servicio, github-desplegar, que el flujo puede suplantar.
-#   3. Los permisos mínimos de esa cuenta: publicar imágenes en Artifact
-#      Registry y aplicar manifiestos en GKE.
-#
-# Al final imprime los dos valores que van a los secretos del repositorio.
-# Ninguno de los dos es una credencial: sin un token de GitHub Actions de este
-# repositorio no sirven para nada.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -26,9 +10,7 @@ if [ $# -lt 1 ]; then
 fi
 
 proyecto="$1"
-# Si no se pasa el repositorio, sale del remoto origin. Sirve para
-# git@github.com:dueño/repo.git, https://github.com/dueño/repo.git y alias de
-# SSH como git@github-alias:dueño/repo.git: se queda con las dos últimas partes.
+# Por defecto, dueño/repo del remoto origin (HTTPS, SSH o alias de SSH).
 repositorio="${2:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')}"
 pool="github"
 proveedor="github"
@@ -58,8 +40,7 @@ if ! gcloud iam workload-identity-pools describe "$pool" --location=global > /de
 fi
 
 echo "Proveedor OIDC de GitHub..."
-# La condición es la que limita quién puede usar el proveedor: sin ella,
-# cualquier repositorio de GitHub podría presentar un token válido.
+# La condición restringe el proveedor a este repositorio y a main.
 if ! gcloud iam workload-identity-pools providers describe "$proveedor" \
         --location=global --workload-identity-pool="$pool" > /dev/null 2>&1; then
     gcloud iam workload-identity-pools providers create-oidc "$proveedor" \
@@ -78,11 +59,7 @@ if ! gcloud iam service-accounts describe "$correo" > /dev/null 2>&1; then
 fi
 
 echo "Permisos de la cuenta de servicio..."
-# artifactregistry.writer: publicar las imágenes. Va sobre el proyecto y no
-# sobre el repositorio de Artifact Registry porque ese repositorio puede no
-# existir todavía cuando se corre este script.
-# container.developer: aplicar manifiestos y esperar el rollout. No permite
-# crear ni borrar el clúster.
+# Mínimos: publicar imágenes y aplicar manifiestos (no crear ni borrar el clúster).
 for rol in roles/artifactregistry.writer roles/container.developer; do
     gcloud projects add-iam-policy-binding "$proyecto" \
         --member="serviceAccount:$correo" \
