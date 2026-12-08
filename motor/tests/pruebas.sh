@@ -27,6 +27,11 @@ echo "Salida esperada, calculada aparte:"
 revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/datos/gris.pgm
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"
 revisar "caja sobre la imagen de prueba" ./comparar "$trabajo/caja.ppm" tests/datos/caja.ppm
+# ecualizada.pgm lo escribió tests/referencia_ecualizar.py, que redondea con
+# enteros y no comparte código con el motor.
+./motor ecualizar tests/datos/contraste_bajo.pgm "$trabajo/ecualizada.pgm"
+revisar "ecualizar sobre la imagen de prueba" \
+    ./comparar "$trabajo/ecualizada.pgm" tests/datos/ecualizada.pgm
 
 echo "Lectura y escritura:"
 ./motor gris tests/datos/gris.pgm "$trabajo/vuelta.pgm" 2> "$trabajo/err.txt"
@@ -49,6 +54,19 @@ for filtro in gris caja; do
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
 done
 
+# Ecualizar pide un canal. Se fija el número de hilos en 1 y en 8 porque el
+# enunciado exige los dos.
+./motor gris "$trabajo/grande.ppm" "$trabajo/grande-gris-eq.pgm"
+./motor ecualizar "$trabajo/grande-gris-eq.pgm" "$trabajo/ecualizar-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor ecualizar "$trabajo/grande-gris-eq.pgm" "$trabajo/ecualizar-$hilos"
+    revisar "ecualizar idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/ecualizar-$hilos" "$trabajo/ecualizar-sec"
+done
+
+echo "Histograma, todas las variantes:"
+revisar "las cuatro formas de contar coinciden con 1, 2 y 8 hilos" ./histogramas
+
 echo "Filtro desconocido:"
 # El motor sale con código 1 al rechazar la cadena, así que su salida se
 # recoge antes de buscar en ella: con pipefail, la tubería heredaría ese
@@ -62,7 +80,7 @@ else
 fi
 
 echo "Cadenas que no se pueden aplicar:"
-for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal"; do
+for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal" "ecualizar:un canal"; do
     cadena="${caso%%:*}"
     espera="${caso##*:}"
     queja=$(./motor "$cadena" tests/datos/entrada.ppm "$trabajo/x" 2>&1 || true)
