@@ -22,7 +22,10 @@ histogramas: tests/histogramas.cpp src/filtros.cpp src/histograma.cpp src/imagen
 pruebas: all
 	bash tests/pruebas.sh
 
+# El flujo de Actions y el enunciado lo llaman test; es el mismo conjunto.
+test: pruebas
+
 clean:
 	rm -f $(BIN)
 
-.PHONY: all pruebas clean
+.PHONY: all pruebas test clean
