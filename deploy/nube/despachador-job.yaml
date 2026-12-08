@@ -1,0 +1,90 @@
+# Job del despachador: procesa el lote completo una vez y termina.
+#
+# Por qué un Job y no un Deployment: el despachador no es un servicio que deba
+# estar siempre arriba, es una tarea con principio y fin (leer 64 imágenes,
+# mandarlas a los trabajadores, escribir el resultado y salir). Un Deployment
+# lo reiniciaría al terminar. El Job lo da por cumplido y deja el pod
+# completado, con sus logs, que es de donde medir.sh saca el throughput.
+#
+# Un Job terminado no se puede volver a correr, y su plantilla de pod no se
+# puede modificar con `kubectl apply`. Para repetir la corrida hay que borrarlo
+# y crearlo de nuevo, y medir.sh lo hace así.
+#
+# El nombre de la imagen lleva dos marcas, REGISTRO y ETIQUETA, que el flujo de
+# Actions sustituye por el registro de Artifact Registry y el hash del commit:
+#   sed -e "s|REGISTRO|$REGISTRO|" -e "s|ETIQUETA|$GITHUB_SHA|" despachador-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  labels:
+    app: despachador
+spec:
+  # Sin reintentos. Si el pod falla, reintentarlo repetiría el lote entero y
+  # mezclaría dos corridas en una medición. Es mejor que la falla se vea.
+  backoffLimit: 0
+  # Corta la corrida por debajo de los 1800 s que espera medir.sh, para que sea
+  # Kubernetes quien diga por qué terminó y no el tiempo de espera de kubectl.
+  activeDeadlineSeconds: 1500
+  # Sin ttlSecondsAfterFinished: medir.sh lee los logs y las fechas del Job
+  # después de que termina, y no deben desaparecer antes.
+  template:
+    metadata:
+      labels:
+        app: despachador
+    spec:
+      # Un Job solo admite Never u OnFailure. Never deja el pod fallido en pie
+      # para poder leer sus logs.
+      restartPolicy: Never
+      securityContext:
+        # El volumen del PVC llega montado con dueño root. La imagen crea el
+        # usuario despachador y le da /datos, pero eso solo vale con un volumen
+        # de Docker: Kubernetes monta el disco encima y esos permisos se
+        # pierden. fsGroup hace el volumen escribible para este grupo, y todos
+        # los procesos del pod lo tienen como grupo suplementario.
+        fsGroup: 2000
+      containers:
+        - name: despachador
+          image: REGISTRO/despachador:ETIQUETA
+          env:
+            # El Service del trabajador reparte entre las réplicas listas. Es el
+            # mismo nombre que en Compose: lo único que cambia entre una
+            # medición y otra es cuántas réplicas hay detrás.
+            - name: URL_TRABAJADOR
+              value: "http://trabajador:8000"
+            - name: CONCURRENCIA
+              value: "8"
+            - name: FILTROS
+              value: "gris,gaussiano,sobel,otsu"
+            # Solo para el reporte de servicio.csv: el despachador no puede
+            # saber cuántas réplicas hay. medir.sh los cambia con
+            # `kubectl set env` antes de crear el Job.
+            - name: TRABAJADORES
+              value: "3"
+            - name: ENTORNO
+              value: "gke"
+          volumeMounts:
+            - name: lote
+              mountPath: /datos
+            # El despachador escribe servicio.csv en /mediciones. En Compose esa
+            # carpeta es la del repositorio; aquí no hay repositorio, así que es
+            # un directorio temporal del pod y la cifra se lee de los logs.
+            - name: mediciones
+              mountPath: /mediciones
+          resources:
+            # El despachador casi no calcula: lee archivos y espera respuestas
+            # de red con ocho hilos. Pide poco para que quepa junto a los
+            # trabajadores, y el límite de memoria cubre ocho imágenes de
+            # ~3 MB en vuelo con mucho margen.
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: lote
+          persistentVolumeClaim:
+            claimName: lote
+        - name: mediciones
+          emptyDir: {}
