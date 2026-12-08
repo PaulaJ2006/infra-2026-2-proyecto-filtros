@@ -26,8 +26,10 @@ if [ $# -lt 1 ]; then
 fi
 
 proyecto="$1"
-# Si no se pasa el repositorio, sale del remoto origin: git@github.com:dueño/repo.git
-repositorio="${2:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
+# Si no se pasa el repositorio, sale del remoto origin. Sirve para
+# git@github.com:dueño/repo.git, https://github.com/dueño/repo.git y alias de
+# SSH como git@github-alias:dueño/repo.git: se queda con las dos últimas partes.
+repositorio="${2:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')}"
 pool="github"
 proveedor="github"
 cuenta="github-desplegar"
