@@ -93,16 +93,12 @@ Imagen gaussiano_paralelo(const Imagen&) {
 
 namespace {
 
-// Magnitud del gradiente en (x, y). Las dos máscaras comparten la misma
-// vecindad de 3x3, así que se lee una sola vez y gx y gy se acumulan en el
-// mismo recorrido; aplicarlas en dos pasadas leería cada vecino dos veces.
+// Magnitud del gradiente en (x, y): gx y gy en una sola lectura de la
+// vecindad 3x3, con bordes recortados.
 //
 //        -1 0 1            -1 -2 -1
 //   Gx = -2 0 2       Gy =  0  0  0
 //        -1 0 1             1  2  1
-//
-// Las filas y columnas fuera de la imagen se recortan al borde, igual que en
-// la caja. La magnitud se redondea al final y redondear() satura a 255.
 unsigned char magnitud_sobel(const Imagen& e, int x, int y) {
     const int fila_arriba = recortar(y - 1, e.alto);
     const int fila_abajo = recortar(y + 1, e.alto);
@@ -147,13 +143,7 @@ Imagen sobel_secuencial(const Imagen& e) {
 
 Imagen sobel_paralelo(const Imagen& e) {
     Imagen s = lienzo_sobel(e);
-    // Es un stencil: cada salida lee la vecindad de la entrada y escribe solo
-    // su propio píxel, así que las filas son independientes. Se reparten las
-    // filas, no las columnas, porque la imagen está guardada por filas: cada
-    // hilo recorre una banda contigua en memoria y solo comparte con el
-    // vecino las filas del borde de su banda, que se leen y nunca se
-    // escriben. El costo por píxel es el mismo en toda la imagen, así que el
-    // reparto estático en bloques iguales no deja hilos esperando.
+    // Filas independientes; bandas contiguas por hilo y costo uniforme por píxel.
     #pragma omp parallel for schedule(static)
     for (int y = 0; y < e.alto; ++y) {
         for (int x = 0; x < e.ancho; ++x) {

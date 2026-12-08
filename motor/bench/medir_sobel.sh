@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
-# Mide Sobel para la tabla T/S/E: la versión secuencial y la paralela con 1,
-# 2, 4 y 8 hilos, sobre la imagen de medición ya pasada a gris (Sobel solo
-# acepta un canal).
-#
+# Mide Sobel secuencial y paralelo (1, 2, 4, 8 hilos) para la tabla T/S/E.
 #   bash bench/medir_sobel.sh imagen.ppm
-#
-# Deja dos archivos con las columnas de motor.csv, para que se puedan sumar
-# a la tabla consolidada sin cambiarlas:
-#   ../mediciones/sobel-secuencial.csv  la versión secuencial (T_s)
-#   ../mediciones/sobel.csv             la versión paralela con p hilos (T_p)
-# Van separados porque las dos tienen hilos = 1 y en un solo archivo no se
-# distinguirían.
+# Secuencial y paralelo van en CSV separados porque ambos tienen hilos = 1.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then

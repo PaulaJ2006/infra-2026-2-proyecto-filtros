@@ -27,8 +27,7 @@ echo "Salida esperada, calculada aparte:"
 revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/datos/gris.pgm
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"
 revisar "caja sobre la imagen de prueba" ./comparar "$trabajo/caja.ppm" tests/datos/caja.ppm
-# sobel.pgm lo escribió tests/referencia_sobel.py, que no comparte código con
-# el motor. En una imagen de 4x3 todos los píxeles tocan el borde.
+# Referencia generada con tests/referencia_sobel.py, independiente del motor.
 ./motor sobel tests/datos/gris.pgm "$trabajo/sobel.pgm"
 revisar "sobel sobre la imagen de prueba" ./comparar "$trabajo/sobel.pgm" tests/datos/sobel.pgm
 
@@ -52,8 +51,7 @@ for filtro in gris caja; do
     revisar "$filtro idéntico con uno y con varios hilos" \
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
 done
-# Sobel pide un canal, así que corre sobre la versión en grises. Se fija el
-# número de hilos en 1 y en 8 porque el enunciado exige los dos.
+# Sobel pide un canal; se compara con 1 y 8 hilos.
 ./motor gris "$trabajo/grande.ppm" "$trabajo/grande-gris.pgm"
 ./motor sobel "$trabajo/grande-gris.pgm" "$trabajo/sobel-sec" --secuencial
 for hilos in 1 8; do

@@ -1,13 +1,6 @@
-"""Calcula aparte la salida esperada de Sobel, sin compartir código con el motor.
-
-Se usó para escribir tests/datos/sobel.pgm a partir de tests/datos/gris.pgm:
+"""Salida esperada de Sobel, calculada sin compartir código con el motor.
 
     python3 tests/referencia_sobel.py tests/datos/gris.pgm tests/datos/sobel.pgm
-
-Aplica las dos máscaras como convoluciones explícitas de 3x3, cada una en su
-propio recorrido, con los bordes por repetición del píxel más cercano y el
-redondeo al final con empates hacia arriba. Si el motor y este programa
-coinciden byte a byte, las dos lecturas de la definición dicen lo mismo.
 """
 
 import math
