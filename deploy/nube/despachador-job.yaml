@@ -53,9 +53,15 @@ spec:
             - name: URL_TRABAJADOR
               value: "http://trabajador:8000"
             - name: CONCURRENCIA
-              value: "8"
+              valueFrom:
+                configMapKeyRef:
+                  name: configuracion
+                  key: CONCURRENCIA
             - name: FILTROS
-              value: "gris,gaussiano,sobel,otsu"
+              valueFrom:
+                configMapKeyRef:
+                  name: configuracion
+                  key: FILTROS
             # Solo para el reporte de servicio.csv: el despachador no puede
             # saber cuántas réplicas hay. medir.sh los cambia con
             # `kubectl set env` antes de crear el Job.
