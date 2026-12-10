@@ -1,0 +1,84 @@
+# Deployment del trabajador: mantiene tres réplicas iguales del contenedor que
+# trae el motor en C++ y la capa HTTP en Python. Si una réplica muere o deja
+# de responder, Kubernetes la reemplaza.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trabajador
+  labels:
+    app: trabajador
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: trabajador
+  # Actualización sin hueco: se levanta una réplica nueva y solo cuando está
+  # lista se retira una vieja. Siempre hay tres atendiendo.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: trabajador
+    spec:
+      containers:
+        - name: trabajador
+          image: REGISTRO/trabajador:ETIQUETA
+          # La etiqueta es inmutable (un hash de commit), así que una imagen
+          # que ya está en el nodo no hay que volver a bajarla.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            # Viene del ConfigMap, no se escribe aquí.
+            - name: OMP_NUM_THREADS
+              valueFrom:
+                configMapKeyRef:
+                  name: configuracion
+                  key: OMP_NUM_THREADS
+          resources:
+            # requests: lo que el planificador reserva para la réplica al
+            # decidir en qué nodo cabe. limits: lo máximo que puede usar.
+            #
+            # CPU: el motor corre con 2 hilos de OpenMP, así que el límite es
+            # 2 (con menos, Kubernetes frenaría los hilos). El request es 1
+            # para que las tres réplicas quepan en un clúster pequeño: piden
+            # 3 CPU en total y pueden crecer hasta 6 si el nodo tiene holgura.
+            #
+            # Memoria: una petición en vuelo guarda la imagen de entrada
+            # (~3 MB), el archivo temporal, el proceso del motor con su
+            # imagen intermedia en double (~8 MB por canal de 1024x1024) y la
+            # salida. Con ocho peticiones simultáneas sobre una sola réplica
+            # son unos 250-300 MB; el límite de 512 Mi deja margen sin dejar
+            # que una réplica se coma el nodo.
+            requests:
+              cpu: "1"
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+          # Liveness: ¿el proceso sigue vivo? Si falla tres veces seguidas,
+          # Kubernetes reinicia el contenedor. El timeout es holgado porque,
+          # con los hilos de OpenMP al límite de CPU, responder tarda más.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness: ¿el motor está y se puede mandar trabajo? Mientras no
+          # responda 200, el Service no le envía peticiones. No reinicia nada.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
