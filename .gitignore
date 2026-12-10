@@ -3,6 +3,7 @@ motor/motor
 motor/comparar
 motor/generar
 motor/arnes
+motor/histogramas
 *.o
 
 # imágenes de trabajo: la de medición la escribe el generador
