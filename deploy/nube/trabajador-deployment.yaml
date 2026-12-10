@@ -25,6 +25,11 @@ spec:
       labels:
         app: trabajador
     spec:
+      # Por defecto Kubernetes monta en cada pod un token para hablar con su
+      # API. El trabajador nunca la usa (recibe imágenes por HTTP y ya), así
+      # que se desactiva: si alguien lograra ejecutar código dentro del
+      # contenedor, no tendría una credencial del clúster a mano.
+      automountServiceAccountToken: false
       containers:
         - name: trabajador
           image: REGISTRO/trabajador:ETIQUETA
