@@ -33,6 +33,10 @@ revisar "caja sobre la imagen de prueba" ./comparar "$trabajo/caja.ppm" tests/da
 revisar "ecualizar sobre la imagen de prueba" \
     ./comparar "$trabajo/ecualizada.pgm" tests/datos/ecualizada.pgm
 
+./motor gaussiano tests/datos/gris.pgm "$trabajo/gaussiano.pgm"
+revisar "gaussiano sobre la imagen de prueba" \
+    ./comparar "$trabajo/gaussiano.pgm" tests/datos/gaussiano.pgm
+
 echo "Lectura y escritura:"
 ./motor gris tests/datos/gris.pgm "$trabajo/vuelta.pgm" 2> "$trabajo/err.txt"
 if grep -q "tres canales" "$trabajo/err.txt"; then
@@ -54,6 +58,13 @@ for filtro in gris caja; do
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
 done
 
+./motor gaussiano "$trabajo/grande.ppm" "$trabajo/gaussiano-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor gaussiano "$trabajo/grande.ppm" "$trabajo/gaussiano-$hilos"
+    revisar "gaussiano idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/gaussiano-$hilos" "$trabajo/gaussiano-sec"
+done
+
 # Ecualizar pide un canal. Se fija el número de hilos en 1 y en 8 porque el
 # enunciado exige los dos.
 ./motor gris "$trabajo/grande.ppm" "$trabajo/grande-gris-eq.pgm"
@@ -66,6 +77,9 @@ done
 
 echo "Histograma, todas las variantes:"
 revisar "las cuatro formas de contar coinciden con 1, 2 y 8 hilos" ./histogramas
+
+echo "Gaussiano, separable contra directa:"
+revisar "separable, directa y paralelo coinciden con 1, 2 y 8 hilos" ./gaussianos
 
 echo "Filtro desconocido:"
 # El motor sale con código 1 al rechazar la cadena, así que su salida se

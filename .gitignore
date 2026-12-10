@@ -4,7 +4,9 @@ motor/comparar
 motor/generar
 motor/arnes
 motor/histogramas
+motor/gaussianos
 *.o
+motor/*.exe
 
 # imágenes de trabajo: la de medición la escribe el generador
 *.ppm
