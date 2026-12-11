@@ -8,9 +8,9 @@ despachador que reparte el lote entre varios trabajadores.
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
 | Oliver De Jesus Arboleda Baez | 2459684 | oliver.arboleda@correounivalle.edu.co |
-| Juan Camilo Gil Agudelo |  | juan.gil.agudelo@correounivalle.edu.co |
-| Manuela Delgado Aguirre |  | manuela.delgado@correounivalle.edu.co |
-| Paula Jimena Bohorquez Bermudez |  | paula.bohorquez@correounivalle.edu.co |
+| Juan Camilo Gil Agudelo | 2459531 | juan.gil.agudelo@correounivalle.edu.co |
+| Manuela Delgado Aguirre | 2459640 | manuela.delgado@correounivalle.edu.co |
+| Paula Jimena Bohorquez Bermudez | 2459409 | paula.bohorquez@correounivalle.edu.co |
 
 El informe está en [`docs/`](docs/).
 
