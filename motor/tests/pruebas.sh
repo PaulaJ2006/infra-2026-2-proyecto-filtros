@@ -36,6 +36,9 @@ revisar "ecualizar sobre la imagen de prueba" \
 ./motor gaussiano tests/datos/gris.pgm "$trabajo/gaussiano.pgm"
 revisar "gaussiano sobre la imagen de prueba" \
     ./comparar "$trabajo/gaussiano.pgm" tests/datos/gaussiano.pgm
+# Referencia generada con tests/referencia_sobel.py, independiente del motor.
+./motor sobel tests/datos/gris.pgm "$trabajo/sobel.pgm"
+revisar "sobel sobre la imagen de prueba" ./comparar "$trabajo/sobel.pgm" tests/datos/sobel.pgm
 
 echo "Lectura y escritura:"
 ./motor gris tests/datos/gris.pgm "$trabajo/vuelta.pgm" 2> "$trabajo/err.txt"
@@ -56,6 +59,14 @@ for filtro in gris caja; do
     ./motor "$filtro" "$trabajo/grande.ppm" "$trabajo/$filtro-sec" --secuencial
     revisar "$filtro idéntico con uno y con varios hilos" \
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
+done
+# Sobel pide un canal; se compara con 1 y 8 hilos.
+./motor gris "$trabajo/grande.ppm" "$trabajo/grande-gris.pgm"
+./motor sobel "$trabajo/grande-gris.pgm" "$trabajo/sobel-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor sobel "$trabajo/grande-gris.pgm" "$trabajo/sobel-$hilos"
+    revisar "sobel idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/sobel-$hilos" "$trabajo/sobel-sec"
 done
 
 ./motor gaussiano "$trabajo/grande.ppm" "$trabajo/gaussiano-sec" --secuencial
