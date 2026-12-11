@@ -71,16 +71,28 @@ Salida esperada, calculada aparte:
   ok    gris sobre la imagen de prueba
   ok    caja sobre la imagen de prueba
   ok    ecualizar sobre la imagen de prueba
+  ok    gaussiano sobre la imagen de prueba
+  ok    sobel sobre la imagen de prueba
 Lectura y escritura:
   ok    gris rechaza una imagen de un canal
   ok    caja sobre un canal escribe P5
 Paralelo contra secuencial, imagen de 512x512:
   ok    gris idéntico con uno y con varios hilos
   ok    caja idéntico con uno y con varios hilos
+  ok    sobel idéntico con 1 hilo(s) y secuencial
+  ok    sobel idéntico con 8 hilo(s) y secuencial
+  ok    gaussiano idéntico con 1 hilo(s) y secuencial
+  ok    gaussiano idéntico con 8 hilo(s) y secuencial
   ok    ecualizar idéntico con 1 hilo(s) y secuencial
   ok    ecualizar idéntico con 8 hilo(s) y secuencial
+  ok    otsu idéntico con 1 hilo(s) y secuencial
+  ok    otsu idéntico con 8 hilo(s) y secuencial
+  ok    cadena completa con 1 hilo(s) y secuencial
+  ok    cadena completa con 8 hilo(s) y secuencial
 Histograma, todas las variantes:
   ok    las cuatro formas de contar coinciden con 1, 2 y 8 hilos
+Gaussiano, separable contra directa:
+  ok    separable, directa y paralelo coinciden con 1, 2 y 8 hilos
 Filtro desconocido:
   ok    la cadena con un filtro inexistente se rechaza
 Cadenas que no se pueden aplicar:
