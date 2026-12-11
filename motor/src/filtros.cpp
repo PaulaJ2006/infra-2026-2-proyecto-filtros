@@ -82,14 +82,6 @@ Imagen caja_paralelo(const Imagen& e) {
     return s;
 }
 
-Imagen gaussiano_secuencial(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
-}
-
-Imagen gaussiano_paralelo(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
-}
-
 Imagen sobel_secuencial(const Imagen&) {
     throw std::runtime_error("sobel: sin implementar");
 }

@@ -30,19 +30,22 @@ docs/             el informe, en cuatro archivos más el índice
 ```
 
 De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+3x3, cada uno en su versión secuencial y en su versión paralela, y la
+ecualización del histograma (`ecualizar`, en `motor/src/histograma.cpp`), que
+además deja disponible el histograma para Otsu. El desenfoque gaussiano
+separable, Sobel y Otsu están declarados en `motor/src/filtros.hpp` y sin
+implementar.
 
 ## Construir y correr el motor
 
 ```console
 $ cd motor
 $ make
-g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o motor src/main.cpp src/filtros.cpp src/imagen.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o motor src/main.cpp src/filtros.cpp src/histograma.cpp src/imagen.cpp
 g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o comparar tests/comparar.cpp
 g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o generar bench/generar.cpp src/imagen.cpp
-g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o arnes bench/arnes.cpp src/filtros.cpp src/imagen.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o arnes bench/arnes.cpp src/filtros.cpp src/histograma.cpp src/imagen.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -fopenmp -Isrc -o histogramas tests/histogramas.cpp src/filtros.cpp src/histograma.cpp src/imagen.cpp
 ```
 
 El motor recibe la cadena de filtros separados por comas, la imagen de entrada
@@ -67,18 +70,24 @@ $ make pruebas
 Salida esperada, calculada aparte:
   ok    gris sobre la imagen de prueba
   ok    caja sobre la imagen de prueba
+  ok    ecualizar sobre la imagen de prueba
 Lectura y escritura:
   ok    gris rechaza una imagen de un canal
   ok    caja sobre un canal escribe P5
 Paralelo contra secuencial, imagen de 512x512:
   ok    gris idéntico con uno y con varios hilos
   ok    caja idéntico con uno y con varios hilos
+  ok    ecualizar idéntico con 1 hilo(s) y secuencial
+  ok    ecualizar idéntico con 8 hilo(s) y secuencial
+Histograma, todas las variantes:
+  ok    las cuatro formas de contar coinciden con 1, 2 y 8 hilos
 Filtro desconocido:
   ok    la cadena con un filtro inexistente se rechaza
 Cadenas que no se pueden aplicar:
   ok    sobel se rechaza antes de aplicar nada
   ok    gris,gris se rechaza antes de aplicar nada
   ok    otsu se rechaza antes de aplicar nada
+  ok    ecualizar se rechaza antes de aplicar nada
 
 todas las pruebas pasaron
 ```
@@ -118,6 +127,46 @@ deja la tabla completa en `mediciones/motor.csv`:
 $ bash bench/medir.sh /tmp/medicion.ppm gris caja
 escrito ../mediciones/motor.csv con 40 filas
 ```
+
+`bench/medir_histograma.sh` mide las tres formas de contar el histograma
+dentro de la ecualización y la versión secuencial, y deja
+`mediciones/histograma.csv`. El análisis está en
+[`docs/02-motor.md`](docs/02-motor.md#medición):
+
+```console
+$ bash bench/medir_histograma.sh /tmp/medicion.ppm
+```
+
+## El trabajador
+
+`trabajador/app.py` expone el motor por HTTP. Solo usa la biblioteca estándar
+de Python. Desde la raíz del repositorio, con el motor ya compilado:
+
+```console
+$ MOTOR=motor/motor PUERTO=8000 OMP_NUM_THREADS=2 python3 trabajador/app.py
+$ curl -s --data-binary @motor/tests/datos/entrada.ppm \
+      "localhost:8000/procesar?filtros=gris" -o salida.pgm -D -
+```
+
+| Ruta | Respuesta |
+|---|---|
+| `POST /procesar?filtros=gris,sobel` | La imagen procesada, con las cabeceras `X-Tiempo-Ms` y `X-Hilos`. Filtro desconocido, cadena imposible o imagen ilegible dan 400 con el motivo; un cuerpo mayor de 64 MB, 413 |
+| `GET /healthz` | 200 si el proceso está vivo |
+| `GET /readyz` | 200 si el motor está disponible, 503 si no |
+
+Sus pruebas arrancan el servidor contra el motor de verdad:
+
+```console
+$ python3 -m unittest trabajador/test_app.py -v
+```
+
+## Pruebas automáticas
+
+`.github/workflows/probar.yml` corre en cada push: compila el motor con
+`-Wall -Wextra -Werror`, corre `make test` y las pruebas del trabajador,
+construye las dos imágenes y arranca el contenedor del trabajador de verdad
+(`trabajador/prueba_contenedor.sh`). Los detalles están en
+[`docs/03-despliegue.md`](docs/03-despliegue.md).
 
 ## Convenciones que no cambian
 

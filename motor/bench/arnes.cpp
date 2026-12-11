@@ -24,6 +24,13 @@ Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial
         return secuencial ? gaussiano_secuencial(entrada) : gaussiano_paralelo(entrada);
     }
     if (filtro == "sobel") return secuencial ? sobel_secuencial(entrada) : sobel_paralelo(entrada);
+    if (filtro == "ecualizar") {
+        return secuencial ? ecualizar_secuencial(entrada) : ecualizar_paralelo(entrada);
+    }
+    // Variantes solo para medir cómo se cuenta el histograma (informe, 02-motor).
+    if (filtro == "ecualizar_atomico") return ecualizar_paralelo_atomico(entrada);
+    if (filtro == "ecualizar_sin_relleno") return ecualizar_paralelo_sin_relleno(entrada);
+    if (filtro == "gaussiano_directo") return gaussiano_directo(entrada);
     if (filtro == "otsu") return secuencial ? otsu_secuencial(entrada) : otsu_paralelo(entrada);
     throw std::runtime_error("filtro desconocido: " + filtro);
 }
