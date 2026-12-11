@@ -86,6 +86,23 @@ for hilos in 1 8; do
         ./comparar "$trabajo/ecualizar-$hilos" "$trabajo/ecualizar-sec"
 done
 
+# Otsu pide un canal; se compara con 1 y 8 hilos.
+./motor otsu "$trabajo/grande-gris.pgm" "$trabajo/otsu-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor otsu "$trabajo/grande-gris.pgm" "$trabajo/otsu-$hilos"
+    revisar "otsu idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/otsu-$hilos" "$trabajo/otsu-sec"
+done
+
+# La cadena completa del lote: gris, gaussiano, sobel y otsu.
+cadena_lote=gris,gaussiano,sobel,otsu
+./motor "$cadena_lote" "$trabajo/grande.ppm" "$trabajo/cadena-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor "$cadena_lote" "$trabajo/grande.ppm" "$trabajo/cadena-$hilos"
+    revisar "cadena completa con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/cadena-$hilos" "$trabajo/cadena-sec"
+done
+
 echo "Histograma, todas las variantes:"
 revisar "las cuatro formas de contar coinciden con 1, 2 y 8 hilos" ./histogramas
 
