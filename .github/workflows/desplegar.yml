@@ -62,5 +62,32 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # PENDIENTE (Persona 4): get-credentials, etiqueta ${{ github.sha }} en los
-      # manifiestos, kubectl apply y rollout status.
+      - name: Conectar kubectl al clúster
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: filtros-gke
+          location: us-central1-a
+
+      - name: Poner la etiqueta del commit dentro de los manifiestos
+        run: |
+          mkdir -p /tmp/manifiestos
+          for f in deploy/nube/*.yaml; do
+            sed -e "s|REGISTRO|${REGISTRO}|g" \
+                -e "s|ETIQUETA|${{ github.sha }}|g" \
+                "$f" > "/tmp/manifiestos/$(basename "$f")"
+          done
+
+      - name: Aplicar los manifiestos y esperar el despliegue
+        run: |
+          rm /tmp/manifiestos/despachador-job.yaml
+          kubectl apply -f /tmp/manifiestos/
+          kubectl rollout status deployment/trabajador --timeout=300s
+
+      - name: Dejar evidencia del despliegue
+        run: |
+          {
+            echo "### Despliegue"
+            echo '```'
+            kubectl get pods -l app=trabajador -o wide
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
