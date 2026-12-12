@@ -12,7 +12,7 @@ cluster="$2"
 zona="$3"
 
 tipo="${TIPO_MAQUINA:-e2-standard-4}"  # 4 vCPU, 16 GB RAM
-nodos="${NODOS:-3}"  # una máquina por réplica, para que las 3 réplicas no compitan por los mismos nucleos
+nodos="${NODOS:-3}"  # una máquina por réplica, para que las 3 réplicas no compitan por los mismos núcleos
 
 cd "$(dirname "$0")/../.."
 mkdir -p mediciones/nube
@@ -26,13 +26,22 @@ gcloud services enable container.googleapis.com compute.googleapis.com --project
 repo="${REPO:-filtros}"
 region="${zona%-*}"   # us-central1-a -> us-central1
 numero=$(gcloud projects describe "$proyecto" --format='value(projectNumber)')
+cuenta_nodos="${numero}-compute@developer.gserviceaccount.com"
 
-gcloud artifacts repositories add-iam-policy-binding "$repo" \
-    --project="$proyecto" \
-    --location="$region" \
-    --member="serviceAccount:${numero}-compute@developer.gserviceaccount.com" \
-    --role=roles/artifactregistry.reader
+ya_tiene=$(gcloud artifacts repositories get-iam-policy "$repo" \
+    --project="$proyecto" --location="$region" \
+    --flatten="bindings[].members" \
+    --filter="bindings.role:artifactregistry.reader AND bindings.members:${cuenta_nodos}" \
+    --format="value(bindings.role)" 2>/dev/null || true)
 
+if [ -z "$ya_tiene" ]; then
+    gcloud artifacts repositories add-iam-policy-binding "$repo" \
+        --project="$proyecto" \
+        --location="$region" \
+        --member="serviceAccount:${cuenta_nodos}" \
+        --role=roles/artifactregistry.reader \
+    || { echo "ERROR: falta que un Propietario dé a ${cuenta_nodos} el rol artifactregistry.reader sobre el repositorio ${repo}. No se crea el clúster." >&2; exit 1; }
+fi
 
 gcloud container clusters create "$cluster" \
     --project="$proyecto" \
