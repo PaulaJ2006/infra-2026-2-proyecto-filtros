@@ -1,0 +1,28 @@
+--------------------------------------------------------------------------------
+Profile data file '/tmp/cg.antes.out' (creator: callgrind-3.24.0)
+--------------------------------------------------------------------------------
+I1 cache: 32768 B, 64 B, 8-way associative
+D1 cache: 32768 B, 64 B, 8-way associative
+LL cache: 8388608 B, 64 B, 16-way associative
+Timerange: Basic block 0 - 79251673
+Trigger: Program termination
+Profiled target:  ./motor gaussiano /tmp/med1024.ppm /tmp/salida.ppm --secuencial (PID 4247, part 1)
+Events recorded:  Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+Events shown:     Ir D1mr D1mw DLmr DLmw
+Event sort order: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw
+Thresholds:       99 0 0 0 0 0 0 0 0
+Include dirs:     
+User annotated:   
+Auto-annotation:  on
+
+--------------------------------------------------------------------------------
+Ir                   D1mr               D1mw             DLmr             DLmw             
+--------------------------------------------------------------------------------
+707,278,813 (100.0%) 2,028,860 (100.0%) 936,915 (100.0%) 450,740 (100.0%) 935,866 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                   D1mr               D1mw             DLmr             DLmw              file:function
+--------------------------------------------------------------------------------
+378,519,598 (53.52%) 1,964,809 (96.84%)  49,153 ( 5.25%) 393,222 (87.24%)  49,153 ( 5.25%)  ???:(anonymous namespace)::pasada_vertical(Imagen const&, std::vector<double, std::allocator<double> > const&, Imagen&, bool) [clone ._omp_fn.0] [motor]
+325,062,719 (45.96%)    49,158 ( 2.42%) 393,217 (41.97%)  49,157 (10.91%) 393,217 (42.02%)  ???:(anonymous namespace)::pasada_horizontal(Imagen const&, std::vector<double, std::allocator<double> >&, bool) [clone ._omp_fn.0] [motor]
+

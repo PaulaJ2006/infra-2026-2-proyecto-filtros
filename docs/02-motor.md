@@ -246,3 +246,192 @@ otra. Esta se tomó cuando la carga del sistema bajó de 1,5.
   memoria. Por eso la eficiencia calculada contra 8 hilos (0,53) subestima
   el uso de la máquina: frente a los 4 núcleos físicos el speedup de 4,23 es
   algo más que lineal.
+
+## Optimización de localidad: gaussiano separable
+
+### Por qué el gaussiano
+
+El enunciado pide aplicar la optimización al filtro que peor escale. Se
+midieron los cuatro filtros nuevos con el mismo arnés, en la misma máquina y
+la misma sesión, antes de tocar nada (11 corridas, mediana de las 10
+últimas; eficiencia contra la versión secuencial):
+
+| Filtro | $T_s$ (ms) | $E_2$ | $E_4$ | $E_8$ |
+|---|---|---|---|---|
+| Gaussiano (gris) | 313,5 | 0,93 | **0,74** | **0,40** |
+| Sobel (gris) | 200,5 | 0,99 | 0,92 | 0,49 |
+| Ecualizar (gris) | 31,4 | 0,97 | 0,86 | 0,46 |
+| Otsu (gris) | 31,3 | 0,98 | 0,84 | 0,45 |
+| Gaussiano (color) | 1107,1 | 0,83 | **0,58** | **0,31** |
+
+El gaussiano es el que peor escala en las tres columnas, y a color es todavía
+peor. Datos crudos en
+[`mediciones/escalado-antes-localidad.csv`](../mediciones/escalado-antes-localidad.csv).
+
+### Qué cambió en el acceso a memoria
+
+De las opciones que da el enunciado se eligió **fusionar las dos pasadas para
+que el arreglo intermedio quepa en caché**.
+
+**Antes.** La pasada horizontal escribía la imagen intermedia $T$ completa y
+después la pasada vertical la leía. $T$ guarda un `double` por componente,
+ocho veces el tamaño de la imagen: 134 MB con la imagen gris de 4096x4096 y
+403 MB a color. No cabe en ninguna caché (L3 de 6 MiB en esta máquina), así
+que cada fila de $T$ salía a memoria al escribirla y volvía a entrar al
+leerla en la segunda pasada. Además, `std::vector<double> t(n)` llenaba $T$
+de ceros en un solo hilo antes de la región paralela. Medido aparte, eso
+cuesta unos 12 ms en gris y unos 210 ms a color, casi una quinta parte del
+tiempo secuencial a color, y no se reparte entre hilos.
+
+**Después.** Cada hilo guarda solo las cinco filas de $T$ que necesita la
+fila de salida que está calculando, en un anillo: la fila $v$ vive en la
+ranura $v \bmod 5$. Para producir la fila $y$ hacen falta las filas
+$y-2, \dots, y+2$; al pasar a $y+1$ se calcula solo la fila $y+3$, que ocupa
+la ranura de la $y-2$, que ya no se usa. Así cada valor de $T$ se escribe y
+se vuelve a leer mientras sigue en caché:
+
+| | Antes | Después |
+|---|---|---|
+| Memoria para $T$ (gris 4096x4096) | 134 MB compartidos | 160 KB por hilo |
+| Memoria para $T$ (color 4096x4096) | 403 MB compartidos | 480 KB por hilo |
+| Dónde vive $T$ | memoria principal | L2 del núcleo (512 KiB) |
+| Puesta en cero de $T$ | 1 hilo, toda la imagen | no hace falta |
+
+Cada hilo recibe un bloque de filas consecutivas, el mismo reparto que daba
+`schedule(static)`, y calcula por su cuenta las cuatro filas de $T$ del borde
+de su bloque, que antes calculaba el hilo vecino. Es un trabajo extra de
+$4/(\text{filas del bloque})$: menos del 1 % con 4096 filas y 8 hilos. El
+código está en [`motor/src/gaussiano.cpp`](../motor/src/gaussiano.cpp)
+(`gaussiano_fusionado`).
+
+**La salida no cambia.** Cada valor de $T$ y cada suma vertical se calculan
+con las mismas operaciones y en el mismo orden que antes. Además de
+`make test`, se comparó con `comparar` la salida del código anterior contra
+la del nuevo sobre las imágenes de 4096x4096, en gris y a color, en versión
+secuencial y con 1, 2, 3, 4 y 8 hilos: los 12 pares son idénticos byte a
+byte.
+
+### Medición antes y después
+
+Mismo arnés y mismo método que la tabla de Sobel: 11 corridas por punto,
+mediana de las 10 últimas, y entre corchetes el mínimo y el máximo. Las dos
+versiones se corrieron alternadas en la misma sesión, para que la carga de
+fondo les tocara a las dos por igual.
+
+$$
+S_p = \frac{T_s}{T_p} \qquad E_p = \frac{S_p}{p}
+$$
+
+**Imagen gris de 4096x4096** (la que recibe el gaussiano en la cadena del lote):
+
+| Hilos | Antes (ms) | $S$ | $E$ | Después (ms) | $S$ | $E$ | Antes / después |
+|---|---|---|---|---|---|---|---|
+| Secuencial | 312,5 [307,8–324,9] | — | — | 219,8 [218,5–223,1] | — | — | 1,42 |
+| 1 | 307,6 [304,0–312,7] | 1,02 | 1,02 | 219,9 [216,3–221,7] | 1,00 | 1,00 | 1,40 |
+| 2 | 166,8 [164,9–175,7] | 1,87 | 0,94 | 112,2 [110,6–114,5] | 1,96 | 0,98 | 1,49 |
+| 4 | 99,9 [96,2–103,4] | 3,13 | 0,78 | 60,7 [57,2–115,5] | 3,62 | 0,91 | 1,65 |
+| 8 | 95,7 [93,2–100,6] | 3,27 | 0,41 | 56,8 [54,5–76,1] | 3,87 | 0,48 | 1,69 |
+
+**Imagen a color de 4096x4096** (la imagen de medición tal como sale de `generar`):
+
+| Hilos | Antes (ms) | $S$ | $E$ | Después (ms) | $S$ | $E$ | Antes / después |
+|---|---|---|---|---|---|---|---|
+| Secuencial | 1084,2 [1079,0–1099,6] | — | — | 640,2 [636,5–650,4] | — | — | 1,69 |
+| 1 | 1067,9 [1065,1–1080,5] | 1,02 | 1,02 | 641,1 [634,9–644,3] | 1,00 | 1,00 | 1,67 |
+| 2 | 666,0 [658,3–709,5] | 1,63 | 0,81 | 333,8 [324,2–394,9] | 1,92 | 0,96 | 2,00 |
+| 4 | 469,4 [461,2–566,6] | 2,31 | 0,58 | 175,2 [166,7–184,3] | 3,65 | 0,91 | 2,68 |
+| 8 | 456,4 [450,9–480,5] | 2,38 | 0,30 | 162,8 [157,2–174,0] | 3,93 | 0,49 | 2,80 |
+
+Máquina: la misma de Sobel (Intel Core i5-1038NG7 a 2,0 GHz, 4 núcleos
+físicos y 8 hilos lógicos, L1d de 48 KiB y L2 de 512 KiB por núcleo, L3 de
+6 MiB, 16 GB, macOS, `g++-16 -O2 -fopenmp`, conectada a la corriente). La
+carga del sistema estuvo entre 2,3 y 2,7 durante la medición, más alta que en
+la de Sobel. Datos crudos en
+[`mediciones/gaussiano-localidad.csv`](../mediciones/gaussiano-localidad.csv).
+
+Se hicieron tres rondas completas. Esta es la primera. En la segunda y en la
+tercera, los puntos en gris y casi todos los de color quedaron a menos de un
+5 % de esta tabla, pero se repitieron los mismos dos puntos anómalos: la
+versión anterior a color con 8 hilos y la nueva a color secuencial. Salieron
+entre un 20 % y un 85 % más lentos, con tiempos que subían o bajaban de forma
+continua de una repetición a la siguiente. En la tercera ronda también se vio
+afectada la corrida siguiente, la nueva a color con 1 hilo (un 11 % más
+lenta). Siempre eran las corridas que iban justo después de la versión
+anterior a color, que reserva 403 MB en cada repetición. Corridos solos, los
+dos puntos anómalos dieron 472 y 649 ms, iguales a los de esta tabla, así que
+se atribuyen a la máquina liberando memoria y no al filtro.
+
+### Perfil con callgrind
+
+Se usó la misma herramienta y el mismo comando que en el perfil del
+gaussiano antes de optimizar
+([`mediciones/perfil-gaussiano-antes.txt`](../mediciones/perfil-gaussiano-antes.txt)):
+`valgrind --tool=callgrind --cache-sim=yes` sobre
+`./motor gaussiano med1024.ppm salida.ppm --secuencial`, con una imagen a
+color de 1024x1024 y las mismas cachés simuladas (L1 de 32 KiB y LL de
+8 MiB). Callgrind es unas 50 veces más lento que la ejecución normal, así
+que no se usa la imagen de 4096. Con 1024 a color, $T$ ocupa 24 MiB, que
+tampoco caben en la LL simulada.
+
+Las dos versiones se perfilaron en el mismo contenedor Linux (Debian, g++ 14,
+valgrind 3.24), porque valgrind no corre en macOS. El "antes" de ese
+contenedor tiene 2.028.860 fallos de lectura en L1, frente a 2.028.917 en el
+perfil anterior: el acceso a memoria es el mismo aunque cambie el compilador.
+
+| Contador (programa completo) | Antes | Después | Cambio |
+|---|---|---|---|
+| Instrucciones (`Ir`) | 707.278.813 | 525.024.710 | −26 % |
+| Fallos de lectura en L1 (`D1mr`) | 2.028.860 | 2.038.585 | 0 % |
+| Fallos de escritura en L1 (`D1mw`) | 936.915 | 549.645 | −41 % |
+| **Fallos de lectura en LL (`DLmr`)** | **450.740** | **7.664** | **−98 %** |
+| **Fallos de escritura en LL (`DLmw`)** | **935.866** | **101.963** | **−89 %** |
+
+Evidencia en
+[`mediciones/perfil-gaussiano-antes-contenedor.txt`](../mediciones/perfil-gaussiano-antes-contenedor.txt)
+y [`mediciones/perfil-gaussiano-despues.txt`](../mediciones/perfil-gaussiano-despues.txt).
+
+**Conclusión del perfil.** Un fallo en la LL es una línea de 64 bytes que va
+a memoria principal o viene de ella. La suma de `DLmr` y `DLmw` pasa de 1,39
+millones de líneas (89 MB de tráfico con memoria) a 0,11 millones (7 MB):
+unas 13 veces menos. Antes, el 87 % de las lecturas que iban a memoria eran
+de `pasada_vertical` leyendo $T$; después prácticamente desaparecen. En
+cambio, los fallos de lectura en L1 no bajan, porque las cinco filas del
+anillo (120 KB con 1024 a color) no caben en los 32 KiB de L1. Lo que cambia
+es que ahora se resuelven en L2, a pocos ciclos, en vez de en memoria
+principal, a cientos.
+
+### Lectura
+
+- **El escalado mejora porque el filtro dejó de depender del ancho de banda
+  a memoria.** Antes, con 4 hilos, los cuatro núcleos competían por el mismo
+  bus para escribir y leer $T$, y la eficiencia caía a 0,78 en gris y a 0,58
+  a color. Después, cada núcleo trabaja sobre su propio anillo en su L2 y la
+  eficiencia con 4 hilos es de 0,91 en los dos casos, al nivel de Sobel
+  (0,89).
+- **A color la mejora es mayor** (2,68 veces con 4 hilos, contra 1,65 en
+  gris) porque ahí pesaban más las dos cosas que se quitaron: el tráfico de
+  $T$, tres veces mayor, y la puesta en cero de 403 MB en un solo hilo. Esa
+  puesta en cero era casi el 20 % del tiempo secuencial, y por la ley de
+  Amdahl ($S_\infty = 1/f$) limitaba el speedup con 4 hilos a unos
+  $1/(0{,}19 + 0{,}81/4) \approx 2{,}5$: se midió 2,31.
+- **No toda la mejora en un hilo es de localidad.** Las instrucciones bajaron
+  un 26 % porque ya no hay que poner $T$ en cero, y porque el recorte del
+  borde vertical y la posición de cada fila se calculan una vez por fila y no
+  una vez por componente. Eso explica parte de la mejora con un hilo
+  (1,42 veces en gris). La mejora que crece con los hilos (de 1,40 con 1 hilo
+  a 1,69 con 8 en gris, y de 1,67 a 2,80 a color) sí viene del acceso a
+  memoria, que es lo que el perfil muestra que cambió.
+- **De 4 a 8 hilos se sigue ganando poco** (de 61 a 57 ms en gris), por la
+  misma razón que en Sobel: los hilos 5 a 8 son hyperthreading sobre los
+  mismos 4 núcleos, no núcleos nuevos.
+
+### Reproducir
+
+```console
+$ cd motor
+$ make
+$ ./generar /tmp/medicion.ppm 4096 4096
+$ git worktree add /tmp/antes fd12bb0   # el último commit antes de la optimización
+$ make -C /tmp/antes/motor arnes motor
+$ bash bench/medir_localidad.sh /tmp/medicion.ppm /tmp/antes/motor/arnes
+```
