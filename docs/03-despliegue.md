@@ -255,8 +255,6 @@ diez comprobaciones. **El flujo no se ha ejecutado todavía en GitHub Actions.**
 
 ### 4.1. Autenticación en Google Cloud
 
-<!-- PENDIENTE (Persona 3): confirmar la forma elegida cuando quede configurada. -->
-
 El flujo se autentica con **federación de identidades de carga de trabajo**
 (Workload Identity Federation). En Google Cloud hay un proveedor de identidad
 que confía en los tokens OIDC que GitHub emite para este repositorio, y la
@@ -268,14 +266,40 @@ repositorio. En los secretos del repositorio quedan únicamente los
 identificadores del proveedor y de la cuenta de servicio (`WIF_PROVIDER` y
 `GCP_SA`), que no sirven de nada fuera de GitHub Actions.
 
-La configuración se hace una sola vez con
-[`deploy/nube/configurar-autenticacion.sh`](../deploy/nube/configurar-autenticacion.sh),
-y no desde la consola web, para que quede reproducible. La condición del
-proveedor (`assertion.repository == '<dueño>/<repositorio>' && assertion.ref == 'refs/heads/main'`)
+La configuración se hizo una sola vez, **a mano desde la consola web de
+Google Cloud**, siguiendo los mismos pasos que automatiza
+[`deploy/nube/configurar-autenticacion.sh`](../deploy/nube/configurar-autenticacion.sh).
+El resultado es equivalente al del script, salvo por los identificadores del
+pool y del proveedor, que en la consola quedaron con otros nombres:
+
+| Recurso | En el proyecto | Lo que crearía el script |
+|---|---|---|
+| Pool de identidades | `infra-filtros-proyecto-2026` | `github` |
+| Proveedor OIDC | `oliverarb` | `github` |
+| Cuenta de servicio | `github-desplegar` | `github-desplegar` |
+
+Por eso el secreto `WIF_PROVIDER` vale
+`projects/1047395665849/locations/global/workloadIdentityPools/infra-filtros-proyecto-2026/providers/oliverarb`
+y no el valor que imprime el script, y `GCP_SA` vale
+`github-desplegar@infra-filtros-proyecto-2026.iam.gserviceaccount.com`. El
+script sigue en el repositorio como la forma reproducible de montar lo mismo
+en otro proyecto.
+
+El proveedor confía en el emisor `https://token.actions.githubusercontent.com`
+y asigna `google.subject`, `attribute.repository` y `attribute.ref` desde el
+token. Su condición
+(`assertion.repository == 'PaulaJ2006/infra-2026-2-proyecto-filtros' && assertion.ref == 'refs/heads/main'`)
 es la que impide que el token de otro repositorio, o de otra rama de este,
-obtenga credenciales. La cuenta de servicio solo tiene dos roles:
+obtenga credenciales. El repositorio puede suplantar la cuenta de servicio
+gracias a `roles/iam.workloadIdentityUser`, otorgado al conjunto de
+identidades del pool filtrado por `attribute.repository`.
+
+La cuenta de servicio solo tiene dos roles en el proyecto:
 `artifactregistry.writer` para publicar y `container.developer` para aplicar
-manifiestos, que no alcanza para crear ni borrar el clúster.
+manifiestos, que no alcanza para crear ni borrar el clúster. Al crearla desde
+la consola se le asignó por error `artifactregistry.editor`, que además deja
+borrar imágenes y etiquetas; se cambió por `artifactregistry.writer` para
+dejar solo el permiso mínimo.
 
 ### 4.2. Publicación con etiqueta inmutable
 
