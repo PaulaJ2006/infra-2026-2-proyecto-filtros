@@ -247,6 +247,79 @@ otra. Esta se tomó cuando la carga del sistema bajó de 1,5.
   el uso de la máquina: frente a los 4 núcleos físicos el speedup de 4,23 es
   algo más que lineal.
 
+## Otsu y la cadena del lote
+
+### Qué calcula
+
+Otsu escoge el umbral $t^*$ que maximiza la varianza entre clases:
+
+$$
+\sigma^2_B(t) = \omega_0(t)\,\omega_1(t)\,\bigl(\mu_0(t) - \mu_1(t)\bigr)^2
+$$
+
+con $\omega_0$ y $\omega_1$ la fracción de píxeles de cada clase y $\mu_0$,
+$\mu_1$ sus medias. La salida es $0$ si $I(x,y) \le t^*$ y $255$ si no.
+"Separar mejor" las dos clases significa que sus promedios queden lo más lejos
+posible, pesando cada diferencia por el tamaño de los grupos: el factor
+$\omega_0\,\omega_1$ evita que gane un umbral que deja un solo píxel en una
+clase, porque ese grupo diminuto tendría un promedio muy lejano pero casi no
+pesaría.
+
+### Cómo está implementado
+
+[`umbral_otsu`](../motor/src/filtros.cpp) recorre $t$ de 0 a 254 con dos
+acumuladores, `peso0` y `suma0`, que crecen con el histograma, así que cada
+umbral cuesta unas pocas operaciones y no una pasada por la imagen. La suma
+total $\sum v\,h(v)$ se calcula una vez antes del ciclo, y
+$\mu_1 = (\text{suma total} - \text{suma0}) / \text{peso1}$.
+Todo son contadores enteros convertidos a `double`: cada $\mu$ sale de dividir
+dos números enteros exactos, así que $t^*$ no depende del orden en que los
+hilos cuenten.
+
+### Decisiones que el enunciado no resuelve
+
+| Caso | Decisión | Por qué |
+|---|---|---|
+| Empate de varianzas | Gana el **primer** $t$ que alcanza el máximo (se compara con `>` estricto) | Los empates ocurren en mesetas donde todos los umbrales separan igual de bien, así que cualquiera es válido. El primero es determinista y simple, y la versión secuencial y la paralela ejecutan el mismo código sobre el mismo histograma, así que eligen el mismo. |
+| Umbral con una clase vacía | Se salta | Con $\omega_0 = 0$ o $\omega_1 = 0$ la media de esa clase dividiría por cero, y de todos modos no separaría nada: todos los píxeles quedarían en un solo grupo. |
+| Imagen con un solo nivel | $t^* = 0$ | Ningún umbral produce dos clases, así que no se calcula ninguna varianza y queda el valor inicial. No se trata como error: la salida es una imagen binaria válida (toda negra si el nivel es 0, toda blanca si es mayor), y la cadena sigue funcionando. |
+
+Un ejemplo del empate: con los píxeles `[10, 10, 200, 200]`, cada $t$ de 10 a
+199 da $\sigma^2_B = 0{,}5 \cdot 0{,}5 \cdot (10-200)^2 = 9025$, y el umbral
+elegido es $t^* = 10$.
+
+### Paralelización
+
+`otsu_paralelo` cambia dos cosas respecto a la secuencial: cuenta con
+`histograma_paralelo` (histogramas privados por hilo, sumados al final) y reparte las filas de la binarización con `schedule(static)`. Se reparten las **filas** y no las columnas porque la imagen se guarda por filas: cada hilo recibe un bloque de filas contiguas en memoria, lee bytes vecinos y aprovecha cada línea de caché de 64 bytes completa,  con los demás, salvo y escribe solo en sus propias filas, así que no se pisa con los demás. Repartir por columnas obligaría a saltar de fila en fila en cada paso. El barrido de umbrales se deja **secuencial** a propósito.
+
+### Cuánto pesa lo secuencial (Ley de Amdahl)
+
+El barrido hace 255 vueltas sobre 256 contadores, sin importar el tamaño de la imagen. Por eso se estima su peso comparando una imagen de 16×16 (donde casi todo es el barrido) con una de 4096×4096, ambas con un hilo (mediana de 4 corridas):
+
+$$
+f \approx \frac{T_{16\times16}}{T_{4096\times4096}} = \frac{0{,}0022355\ \text{ms}}{32{,}72685\ \text{ms}} \approx 6{,}83 \cdot 10^{-5}
+$$
+
+$$
+S(p) \le \frac{1}{f + \frac{1 - f}{p}} \qquad S(4) \le 3{,}9992 \qquad S(8) \le 7{,}996 \qquad S(\infty) \le \frac{1}{f} \approx 14\,640
+$$
+
+Es una cota **conservadora**: la imagen chica también incluye el histograma y
+la reserva de memoria, así que $f$ sale ligeramente sobrestimado. No vale la
+pena paralelizar el barrido: aun dejándolo secuencial, el speedup máximo con 8
+hilos es 7,996 de un ideal de 8, y repartir 255 vueltas costaría más en crear
+y sincronizar hilos que lo que ahorraría.
+
+Máquina de esta estimación: Intel Core i5-10300H a 2,5 GHz, 4 núcleos físicos y 8 hilos lógicos, Ubuntu 24.04 sobre WSL2, `g++ 13.3.0` con `-O2 -fopenmp`.
+
+### La cadena completa
+
+El servicio aplica siempre `gris → gaussiano → sobel → otsu`. La salida paralela es
+idéntica byte a byte a la secuencial con 1 y con 8 hilos, tanto para Otsu solo
+como para la cadena completa; lo comprueba `make pruebas` (cuatro pruebas nuevas en [`pruebas.sh`](../motor/tests/pruebas.sh)) y se repite en el flujo de Actions.
+
+
 ## Optimización de localidad: gaussiano separable
 
 ### Por qué el gaussiano
@@ -399,6 +472,60 @@ cambio, los fallos de lectura en L1 no bajan, porque las cinco filas del
 anillo (120 KB con 1024 a color) no caben en los 32 KiB de L1. Lo que cambia
 es que ahora se resuelven en L2, a pocos ciclos, en vez de en memoria
 principal, a cientos.
+
+### Dónde se concentran los fallos de caché (antes de optimizar)
+
+El perfil de arriba da los totales del programa. Para saber *qué función*
+causa los fallos, se perfiló además el gaussiano anterior en otra máquina
+(Ubuntu 24.04 sobre WSL2, `g++ 13.3`, valgrind 3.22) con la misma imagen de
+1024x1024 a color y la misma caché simulada (L1 de 32 KiB, LL de 8 MiB), y se
+leyó el reparto con `callgrind_annotate --show=Ir,D1mr,D1mw,DLmr,DLmw`.
+Evidencia en
+[`mediciones/perfil-gaussiano-antes.txt`](../mediciones/perfil-gaussiano-antes.txt)
+y
+[`mediciones/perfil-gaussiano-antes-ll.txt`](../mediciones/perfil-gaussiano-antes-ll.txt)
+(dos corridas, con 2.028.917 y 2.028.923 fallos de lectura en L1; la
+diferencia de seis fallos entre ellas no cambia nada). Los totales coinciden
+con los del contenedor de Debian (2.028.860): el resultado no depende de la
+máquina.
+
+| Función | Instrucciones | Fallos de lectura L1 | Fallos de escritura L1 |
+|---|---|---|---|
+| `pasada_vertical` | 384.814.124 (51,1 %) | **1.964.806 (96,8 %)** | 49.153 (5,3 %) |
+| `pasada_horizontal` | 334.492.720 (44,4 %) | 49.156 (2,4 %) | 393.217 (42,0 %) |
+| `memset` (poner $T$ en cero) | 31.457.356 (4,2 %) | 6 (0,0 %) | 491.521 (52,5 %) |
+
+Las dos pasadas hacen el mismo cálculo (la vertical ejecuta un 15 % más de
+instrucciones), pero la vertical tiene unas 40 veces más fallos de lectura.
+Los números se pueden predecir a partir del tamaño de los datos. Con una
+línea de caché de 64 B, $T$ (`double`, 3 canales de 1024x1024) ocupa
+$1024 \cdot 1024 \cdot 3 \cdot 8 / 64 = 393\,216$ líneas, y la imagen de
+entrada o salida, $1024 \cdot 1024 \cdot 3 / 64 = 49\,152$. Una fila de $T$
+ocupa 24 KiB, así que las cinco que necesita la pasada vertical suman 120 KiB
+y no caben en la L1 de 32 KiB: cada línea de $T$ entra a la L1 cinco veces.
+
+| Dónde | Qué se cuenta | Predicho | Observado |
+|---|---|---|---|
+| `pasada_vertical`, lecturas L1 | $5 \cdot 393\,216$ | 1.966.080 | 1.964.806 |
+| `pasada_horizontal`, lecturas L1 | líneas de la entrada | 49.152 | 49.156 |
+| `pasada_horizontal`, escrituras L1 | líneas de $T$ | 393.216 | 393.217 |
+| `memset`, escrituras L1 | $T$ más los vectores de entrada y salida | 491.520 | 491.521 |
+| `pasada_vertical`, lecturas hasta memoria (LL) | cada línea de $T$ una sola vez | 393.216 | 393.219 |
+
+La última fila confirma, con la caché de último nivel simulada, que la pasada
+vertical concentra el tráfico hacia memoria: 393.219 de los 450.709 fallos de
+lectura en LL (87,2 %). Cada línea de $T$ viaja a memoria una sola vez, y las
+otras cuatro lecturas de esa línea se resuelven en la LL. El perfil de Oliver
+en un contenedor Debian (valgrind 3.24, otro compilador) da 393.222 de 450.740
+y las mismas conclusiones; su evidencia está en
+[`mediciones/perfil-gaussiano-antes-contenedor.txt`](../mediciones/perfil-gaussiano-antes-contenedor.txt).
+
+**Qué número cambió con la optimización.** Los fallos de lectura en L1
+(`D1mr`) **no** bajaron (2.028.860 antes, 2.038.585 después), porque las cinco
+filas del anillo (120 KB) siguen sin caber en los 32 KiB de L1. Lo que bajó
+fue el tráfico hasta la memoria principal: los fallos en la caché de último
+nivel pasaron de 1,39 millones de líneas a 0,11 millones. La optimización no
+evitó que los datos salieran de la L1, evitó que salieran de la L2.
 
 ### Lectura
 
