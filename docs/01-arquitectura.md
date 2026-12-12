@@ -35,7 +35,7 @@ flowchart LR
 
 | Ruta | Método | Respuesta correcta | Errores |
 |---|---|---|---|
-| `/procesar?filtros=...` | POST | `200` con la imagen en el cuerpo (`application/octet-stream`) y las cabeceras `X-Tiempo-Ms` y `X-Hilos` | `400`: falta el parámetro `filtros`, el cuerpo está vacío o incompleto, o el motor rechaza la petición (filtro desconocido, cadena imposible de aplicar o imagen ilegible). `404`: ruta distinta de `/procesar`. `411`: falta `Content-Length`. `413`: el cuerpo pasa del máximo (64 MiB por defecto). `500`: no se pudo ejecutar el motor o este falló. `504`: el motor tardó más de 120 s. |
+| `/procesar?filtros=...` | POST | `200` con la imagen en el cuerpo (`application/octet-stream`) y las cabeceras `X-Tiempo-Ms` (milisegundos, con decimales) y `X-Hilos` | `400`: falta el parámetro `filtros`, el cuerpo está vacío o incompleto, o el motor rechaza la petición (filtro desconocido, cadena imposible de aplicar o imagen ilegible). `404`: ruta distinta de `/procesar`. `411`: falta `Content-Length`. `413`: el cuerpo pasa del máximo (64 MiB por defecto). `500`: no se pudo ejecutar el motor o este falló. `504`: el motor tardó más de 120 s. |
 | `/healthz` | GET | `200` con el texto `ok` | No tiene: si el proceso responde, está vivo. |
 | `/readyz` | GET | `200` con el texto `listo` si el binario del motor existe y es ejecutable | `503` si el binario no está disponible. |
 
