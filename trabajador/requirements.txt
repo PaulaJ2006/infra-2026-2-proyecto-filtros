@@ -1,0 +1,2 @@
+# Dependencias de Python del trabajador, una por línea.
+# Vacío si solo usa la biblioteca estándar.

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Mide el throughput en GKE con 1 y 3 réplicas; evidencia en mediciones/nube/.
+# Requiere el servicio desplegado y kubectl apuntando al clúster.
+deployment="${DEPLOYMENT:-trabajador}"
+job="${JOB:-despachador}"
+manifiesto_job="${MANIFIESTO_JOB:-deploy/nube/despachador-job.yaml}"
+replicas_manifiesto="${REPLICAS_MANIFIESTO:-3}"
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+evidencia="mediciones/nube"
+mkdir -p "$evidencia"
+
+registrar() {
+    local archivo="$1"
+    shift
+    {
+        echo "\$ $*"
+        "$@" 2>&1 || true
+        echo
+    } | tee -a "$archivo"
+}
+
+estado="$evidencia/estado-cluster.txt"
+: > "$estado"
+echo "# Estado del clúster, $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$estado"
+registrar "$estado" kubectl get nodes -o wide
+registrar "$estado" kubectl get deployment,service,configmap,pvc,job -o wide
+registrar "$estado" kubectl describe deployment "$deployment"
+
+for replicas in 1 3; do
+    corrida="$evidencia/medicion-${replicas}-replicas.txt"
+    : > "$corrida"
+    echo "# Lote con $replicas réplica(s), $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$corrida"
+
+    kubectl scale deployment "$deployment" --replicas="$replicas"
+    kubectl rollout status deployment "$deployment" --timeout=300s
+    registrar "$corrida" kubectl get pods -l "app=$deployment" -o wide
+
+    # Un Job terminado no se reinicia: se recrea.
+    kubectl delete job "$job" --ignore-not-found --wait=true
+    kubectl set env --local -f "$manifiesto_job" -o yaml \
+        TRABAJADORES="$replicas" ENTORNO=gke \
+        | kubectl apply -f -
+    kubectl wait --for=condition=complete "job/$job" --timeout=1800s
+
+    registrar "$corrida" kubectl get job "$job" -o wide
+    registrar "$corrida" kubectl logs "job/$job"
+    # Tiempos del Job según Kubernetes, para contrastar.
+    registrar "$corrida" kubectl get job "$job" \
+        -o jsonpath='{"inicio: "}{.status.startTime}{"\nfin:    "}{.status.completionTime}{"\n"}'
+done
+
+echo "Dejando $replicas_manifiesto réplicas, como en los manifiestos..."
+kubectl scale deployment "$deployment" --replicas="$replicas_manifiesto"
+kubectl rollout status deployment "$deployment" --timeout=300s
+
+echo
+echo "Evidencia en $evidencia/. La cifra de throughput de cada corrida está en"
+echo "los logs del despachador, dentro de medicion-*-replicas.txt."

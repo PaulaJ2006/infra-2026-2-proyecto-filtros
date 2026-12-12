@@ -1,0 +1,66 @@
+# Construye, publica y despliega en cada push a main.
+# Secretos: WIF_PROVIDER, GCP_SA. Variables: GCP_PROJECT, GCP_REGION, AR_REPO
+# (ver deploy/nube/configurar-autenticacion.sh).
+name: desplegar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  REGISTRO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}
+
+jobs:
+  # PENDIENTE (Persona 2): job de compilación y pruebas; publicar lo espera con needs.
+
+  publicar:
+    # needs: probar
+    # Se salta mientras Google Cloud no esté configurado.
+    if: vars.GCP_PROJECT != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Token OIDC para la federación de identidades.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # PENDIENTE (Persona 2): construir las imágenes desde la raíz:
+      #   docker build -f trabajador/Dockerfile  -t "$REGISTRO/trabajador:${{ github.sha }}" .
+      #   docker build -f despachador/Dockerfile -t "$REGISTRO/despachador:${{ github.sha }}" .
+
+      - name: Autenticarse en Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          # Sin llave de cuenta de servicio: credenciales temporales.
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+
+      - name: Instalar gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Publicar las imágenes con la etiqueta del commit
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          for imagen in trabajador despachador; do
+            docker push "$REGISTRO/$imagen:${{ github.sha }}"
+          done
+
+      - name: Registrar el identificador de las imágenes
+        # El digest identifica la imagen exacta desplegada.
+        run: |
+          {
+            echo "### Imágenes publicadas"
+            echo
+            echo "| Imagen | Etiqueta | Digest |"
+            echo "|---|---|---|"
+            for imagen in trabajador despachador; do
+              digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRO/$imagen:${{ github.sha }}")
+              echo "| $imagen | \`${{ github.sha }}\` | \`${digest#*@}\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # PENDIENTE (Persona 4): get-credentials, etiqueta ${{ github.sha }} en los
+      # manifiestos, kubectl apply y rollout status.
