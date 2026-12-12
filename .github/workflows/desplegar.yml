@@ -13,10 +13,11 @@ env:
   REGISTRO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}
 
 jobs:
-  # PENDIENTE (Persona 2): job de compilación y pruebas; publicar lo espera con needs.
+  probar:
+    uses: ./.github/workflows/probar.yml
 
   publicar:
-    # needs: probar
+    needs: probar
     # Se salta mientras Google Cloud no esté configurado.
     if: vars.GCP_PROJECT != ''
     runs-on: ubuntu-latest
@@ -27,9 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # PENDIENTE (Persona 2): construir las imágenes desde la raíz:
-      #   docker build -f trabajador/Dockerfile  -t "$REGISTRO/trabajador:${{ github.sha }}" .
-      #   docker build -f despachador/Dockerfile -t "$REGISTRO/despachador:${{ github.sha }}" .
+
+      - name: Construir las imágenes
+        run: |
+          docker build -f trabajador/Dockerfile  -t "$REGISTRO/trabajador:${{ github.sha }}" .
+          docker build -f despachador/Dockerfile -t "$REGISTRO/despachador:${{ github.sha }}" .
 
       - name: Autenticarse en Google Cloud
         uses: google-github-actions/auth@v2

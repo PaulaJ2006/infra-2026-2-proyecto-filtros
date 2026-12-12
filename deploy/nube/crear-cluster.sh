@@ -13,12 +13,26 @@ zona="$3"
 
 tipo="${TIPO_MAQUINA:-e2-standard-4}"  # 4 vCPU, 16 GB RAM
 nodos="${NODOS:-3}"  # una máquina por réplica, para que las 3 réplicas no compitan por los mismos nucleos
+
 cd "$(dirname "$0")/../.."
 mkdir -p mediciones/nube
 evidencia="mediciones/nube/cluster.txt"
 echo "# Clúster creado, $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > "$evidencia"
 
 gcloud services enable container.googleapis.com compute.googleapis.com --project="$proyecto"
+
+# Los nodos bajan las imágenes con la cuenta de servicio de Compute Engine:
+# necesita permiso de lectura sobre el repositorio.
+repo="${REPO:-filtros}"
+region="${zona%-*}"   # us-central1-a -> us-central1
+numero=$(gcloud projects describe "$proyecto" --format='value(projectNumber)')
+
+gcloud artifacts repositories add-iam-policy-binding "$repo" \
+    --project="$proyecto" \
+    --location="$region" \
+    --member="serviceAccount:${numero}-compute@developer.gserviceaccount.com" \
+    --role=roles/artifactregistry.reader
+
 
 gcloud container clusters create "$cluster" \
     --project="$proyecto" \
