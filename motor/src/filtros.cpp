@@ -1,5 +1,6 @@
 #include "filtros.hpp"
 
+#include <cmath>
 #include <stdexcept>
 
 Imagen gris_secuencial(const Imagen& e) {
@@ -90,12 +91,66 @@ Imagen gaussiano_paralelo(const Imagen&) {
     throw std::runtime_error("gaussiano: sin implementar");
 }
 
-Imagen sobel_secuencial(const Imagen&) {
-    throw std::runtime_error("sobel: sin implementar");
+namespace {
+
+// Magnitud del gradiente en (x, y): gx y gy en una sola lectura de la
+// vecindad 3x3, con bordes recortados.
+//
+//        -1 0 1            -1 -2 -1
+//   Gx = -2 0 2       Gy =  0  0  0
+//        -1 0 1             1  2  1
+unsigned char magnitud_sobel(const Imagen& e, int x, int y) {
+    const int fila_arriba = recortar(y - 1, e.alto);
+    const int fila_abajo = recortar(y + 1, e.alto);
+    const int col_izq = recortar(x - 1, e.ancho);
+    const int col_der = recortar(x + 1, e.ancho);
+
+    const double a = e.en(col_izq, fila_arriba, 0);
+    const double b = e.en(x, fila_arriba, 0);
+    const double c = e.en(col_der, fila_arriba, 0);
+    const double d = e.en(col_izq, y, 0);
+    const double f = e.en(col_der, y, 0);
+    const double g = e.en(col_izq, fila_abajo, 0);
+    const double h = e.en(x, fila_abajo, 0);
+    const double i = e.en(col_der, fila_abajo, 0);
+
+    const double gx = (c + 2.0 * f + i) - (a + 2.0 * d + g);
+    const double gy = (g + 2.0 * h + i) - (a + 2.0 * b + c);
+    return redondear(std::sqrt(gx * gx + gy * gy));
 }
 
-Imagen sobel_paralelo(const Imagen&) {
-    throw std::runtime_error("sobel: sin implementar");
+Imagen lienzo_sobel(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("sobel espera una imagen de un canal");
+    Imagen s;
+    s.ancho = e.ancho;
+    s.alto = e.alto;
+    s.canales = 1;
+    s.datos.resize(static_cast<std::size_t>(e.ancho) * e.alto);
+    return s;
+}
+
+}  // namespace
+
+Imagen sobel_secuencial(const Imagen& e) {
+    Imagen s = lienzo_sobel(e);
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            s.poner(x, y, 0, magnitud_sobel(e, x, y));
+        }
+    }
+    return s;
+}
+
+Imagen sobel_paralelo(const Imagen& e) {
+    Imagen s = lienzo_sobel(e);
+    // Filas independientes; bandas contiguas por hilo y costo uniforme por píxel.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            s.poner(x, y, 0, magnitud_sobel(e, x, y));
+        }
+    }
+    return s;
 }
 
 Imagen otsu_secuencial(const Imagen&) {
