@@ -6,6 +6,10 @@ name: desplegar
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'mediciones/**'
+      - '**.md'
   workflow_dispatch:
 
 env:
