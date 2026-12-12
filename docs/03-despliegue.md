@@ -109,7 +109,30 @@ decisiones del archivo:
 
 ## 3. Kubernetes en GKE
 
-<!-- PENDIENTE (Persona 4): creación reproducible del clúster y Artifact Registry. -->
+### Artifact Registry
+
+Las imágenes se publican en un repositorio de Artifact Registry que crea el
+script [`crear-registro.sh`](../deploy/nube/crear-registro.sh), y no la consola web, para que quede reproducible:
+
+```console
+$ bash deploy/nube/crear-registro.sh infra-filtros-proyecto-2026 us-central1 filtros
+```
+
+El repositorio es de formato Docker, está en `us-central1` y tiene **etiquetas inmutables** (`immutableTags: true` en la salida):
+
+```text
+dockerConfig:
+  immutableTags: true
+format: DOCKER
+mode: STANDARD_REPOSITORY
+name: projects/infra-filtros-proyecto-2026/locations/us-central1/repositories/filtros
+registryUri: us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros
+```
+
+Las etiquetas del repositorio son inmutables: una vez publicada, una etiqueta no se puede cambiar. Esto importa porque con una etiqueta como latest, un pod que se reinicia podría descargar una versión más nueva de la imagen sin que nadie lo haya desplegado, y el YAML no cambiaría, así que kubectl apply no actualiza los pods existentes. Con el hash del commit como etiqueta, cada imagen se identifica por el hash del commit que la construyó, y desde un pod en ejecución se puede llegar al commit exacto. El costo es que si se vuelve a ejecutar el flujo con el mismo commit, el push es rechazado, porque la etiqueta ya existe; la solución es hacer un commit nuevo.
+
+<!-- PENDIENTE (Persona 4): creación del clúster con crear-cluster.sh, una vez creado. -->
+
 <!-- PENDIENTE (Persona 1): Deployment, Service y ConfigMap, con la justificación de requests y limits. -->
 
 ### El Job del despachador y el PersistentVolumeClaim
