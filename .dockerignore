@@ -1,0 +1,22 @@
+# Lo que las imágenes no necesitan.
+.git
+.github
+docs
+mediciones
+deploy
+*.pdf
+*.md
+
+# Binarios generados: el contenedor compila los suyos.
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+**/*.o
+**/__pycache__
+
+# Imágenes de trabajo, salvo las de prueba.
+**/*.ppm
+**/*.pgm
+!motor/tests/datos/*.ppm
+!motor/tests/datos/*.pgm

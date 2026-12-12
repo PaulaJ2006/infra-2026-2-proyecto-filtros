@@ -1,1 +1,188 @@
 # Despliegue
+
+El servicio corre igual en dos entornos: en la máquina local con Docker
+Compose y en Google Kubernetes Engine. En los dos, el despachador pide siempre
+a `http://trabajador:8000` y la capa de red escoge la réplica, así que el
+número de trabajadores es lo único que cambia entre una medición y otra.
+
+```mermaid
+flowchart LR
+    push["push a main"] --> probar["compilar con -Wall -Wextra<br/>y correr las pruebas"]
+    probar --> construir["construir las imágenes<br/>trabajador y despachador"]
+    construir --> auth["autenticarse en<br/>Google Cloud"]
+    auth --> publicar["publicar en Artifact Registry<br/>con la etiqueta del commit"]
+    publicar --> aplicar["aplicar deploy/nube/<br/>y esperar el rollout"]
+```
+
+## 1. Los contenedores
+
+Las dos imágenes se construyen con la **raíz del repositorio como contexto**
+y no con su carpeta, como sugiere el ejemplo del enunciado
+(`docker build ./trabajador`). El motor está en `motor/`, fuera de
+`trabajador/`, y Docker no deja copiar archivos que estén fuera del contexto.
+Las órdenes quedan así:
+
+```console
+$ docker build -f trabajador/Dockerfile -t trabajador .
+$ docker build -f despachador/Dockerfile -t despachador .
+```
+
+El `.dockerignore` de la raíz deja fuera lo que las imágenes no necesitan
+(`.git`, `docs/`, `mediciones/`, los binarios y las imágenes de trabajo), para
+que el contexto que se envía al daemon sea pequeño y un cambio en el informe
+no invalide la caché de la construcción.
+
+### 1.1. El trabajador
+
+[`trabajador/Dockerfile`](../trabajador/Dockerfile) tiene dos etapas:
+
+1. **`compilador`**: instala `g++` y `make`, copia `motor/` y corre
+   `make pruebas`. Compila con los avisos del Makefile (`-Wall -Wextra`) y
+   ejecuta las pruebas de corrección, incluida la comparación byte a byte
+   entre la salida paralela y la secuencial. Si una prueba falla, la imagen no
+   se construye.
+2. **La imagen final**: parte de `python:3.12-slim-bookworm`, instala solo
+   `libgomp1` (la biblioteca de OpenMP que el motor carga al arrancar) y copia
+   el binario ya compilado de la etapa anterior. No lleva el compilador ni el
+   código fuente del motor.
+
+Las dos etapas usan la misma distribución, Debian bookworm, a propósito. Un
+binario compilado con un `g++` más nuevo que el de la imagen final exige una
+versión de `libstdc++` que esa imagen no tiene, y falla al arrancar con un
+error de `GLIBCXX`. Compilar sobre la misma base evita ese problema sin
+enlazar estáticamente.
+
+El proceso corre con un usuario sin privilegios (`trabajador`) y no como
+root. La imagen declara `STOPSIGNAL SIGINT`: Python corre como proceso 1 del
+contenedor, y el proceso 1 ignora `SIGTERM` si no tiene manejador, así que
+Docker esperaba 10 segundos y terminaba matándolo con `SIGKILL` (código 137).
+`SIGINT` sí lo atiende Python por defecto, y el contenedor se detiene en
+cuanto se le pide. La variable `MOTOR=/app/motor` le dice a la capa HTTP dónde está el
+binario, y `OMP_NUM_THREADS=2` es solo el valor por defecto: lo sobrescriben
+Compose y el ConfigMap.
+
+### 1.2. El despachador
+
+[`despachador/Dockerfile`](../despachador/Dockerfile) también tiene dos
+etapas, aunque el despachador está escrito en Python. La primera compila
+**solo** `generar`, el generador de imágenes del motor.
+
+El lote de 64 imágenes de 1024x1024 ocupa unos 200 MB y no se versiona
+(`.gitignore` excluye los `.ppm`). Para que el servicio arranque con una sola
+orden, el punto de entrada del contenedor,
+[`preparar_lote.sh`](../despachador/preparar_lote.sh), revisa
+`/datos/entrada` y, si faltan imágenes, las escribe con `generar` antes de
+pasarle el control al despachador. El generador produce siempre el mismo
+archivo para el mismo tamaño, así que el lote es idéntico en cualquier
+máquina y las mediciones son comparables. La segunda vez que corre, el lote
+ya está en el volumen y no se regenera.
+
+`/datos` se crea en la imagen con el usuario `despachador` como dueño. Docker
+copia esos permisos al volumen la primera vez que lo monta; sin eso, el
+volumen quedaría de root y el despachador no podría escribir.
+
+## 2. Docker Compose
+
+[`deploy/local/docker-compose.yml`](../deploy/local/docker-compose.yml)
+levanta el servicio completo. Desde la raíz del repositorio:
+
+```console
+$ TRABAJADORES=4 docker compose -f deploy/local/docker-compose.yml up --build \
+      --scale trabajador=4 --abort-on-container-exit --exit-code-from despachador
+```
+
+`--abort-on-container-exit` baja los trabajadores cuando el despachador
+termina el lote, y `--exit-code-from` devuelve su código de salida. Las
+decisiones del archivo:
+
+| Decisión | Por qué |
+|---|---|
+| Sin `container_name` ni `ports` en el trabajador | Con `--scale trabajador=4`, cuatro contenedores no pueden tener el mismo nombre ni publicar el mismo puerto en la máquina. El despachador llega por la red interna de Compose. |
+| `URL_TRABAJADOR: http://trabajador:8000` | La resolución de nombres de Compose reparte entre las réplicas. Subir de 1 a 4 trabajadores no cambia una línea del despachador. El reparto es por resolución de nombre, no por petición, así que no sale exactamente parejo: en una prueba con 3 réplicas y 12 imágenes quedó 3, 4 y 5. |
+| `limits.cpus: "2"` por trabajador, igual a `OMP_NUM_THREADS` | Cada réplica tiene tantos núcleos como hilos. Sin el límite, el sistema operativo repartiría la máquina como quisiera y la medición no diría cuánta CPU tuvo cada réplica. |
+| `healthcheck` sobre `/readyz` y `depends_on: condition: service_healthy` | El despachador no arranca hasta que el motor responde: es la misma comprobación que la sonda de readiness de Kubernetes. |
+| El volumen `lote` montado solo en el despachador | Los trabajadores reciben y devuelven las imágenes por HTTP y no tocan disco compartido, y por eso se pueden replicar sin coordinación. |
+| `../../mediciones` montado en `/mediciones` | `servicio.csv` queda en el repositorio, listo para versionarse. |
+| `TRABAJADORES` como variable | El despachador no puede saber cuántas réplicas hay; el número se le pasa solo para que lo escriba en `servicio.csv`. |
+
+<!-- PENDIENTE (Persona 1): throughput local con 1 y 4 trabajadores. -->
+
+## 3. Kubernetes en GKE
+
+<!-- PENDIENTE (Persona 4): creación reproducible del clúster y Artifact Registry. -->
+<!-- PENDIENTE (Persona 1): Deployment, Service y ConfigMap, con la justificación de requests y limits. -->
+<!-- PENDIENTE (Persona 2): Job del despachador y PersistentVolumeClaim. -->
+
+## 4. Despliegue automatizado con GitHub Actions
+
+<!-- PENDIENTE (Persona 2): compilación, pruebas y construcción de las imágenes. -->
+
+### 4.1. Autenticación en Google Cloud
+
+<!-- PENDIENTE (Persona 3): confirmar la forma elegida cuando quede configurada. -->
+
+El flujo se autentica con **federación de identidades de carga de trabajo**
+(Workload Identity Federation). En Google Cloud hay un proveedor de identidad
+que confía en los tokens OIDC que GitHub emite para este repositorio, y la
+acción `google-github-actions/auth` los cambia por credenciales temporales de
+una cuenta de servicio. Se escogió en lugar de la llave de cuenta de servicio
+porque no hay ninguna credencial de larga vida que guardar, rotar o filtrar:
+el token dura lo que dura la corrida y solo lo puede pedir un flujo de este
+repositorio. En los secretos del repositorio quedan únicamente los
+identificadores del proveedor y de la cuenta de servicio (`WIF_PROVIDER` y
+`GCP_SA`), que no sirven de nada fuera de GitHub Actions.
+
+La configuración se hace una sola vez con
+[`deploy/nube/configurar-autenticacion.sh`](../deploy/nube/configurar-autenticacion.sh),
+y no desde la consola web, para que quede reproducible. La condición del
+proveedor (`assertion.repository == '<dueño>/<repositorio>' && assertion.ref == 'refs/heads/main'`)
+es la que impide que el token de otro repositorio, o de otra rama de este,
+obtenga credenciales. La cuenta de servicio solo tiene dos roles:
+`artifactregistry.writer` para publicar y `container.developer` para aplicar
+manifiestos, que no alcanza para crear ni borrar el clúster.
+
+### 4.2. Publicación con etiqueta inmutable
+
+<!-- PENDIENTE (Persona 3): el paso del flujo, una vez acordado el nombre del registro con la Persona 4. -->
+
+Cada imagen se publica en Artifact Registry con la etiqueta
+`${{ github.sha }}`, el hash del commit que la produjo, y nunca con
+`latest`. Así cada despliegue apunta a una imagen que no cambia, y desde un
+pod en ejecución se puede llegar al commit exacto que lo construyó.
+
+<!-- PENDIENTE (Persona 4): aplicar los manifiestos, rollout status y evidencia. -->
+
+## 5. Calidad de código con SonarQube
+
+<!-- PENDIENTE (Persona 1): configuración, evidencia y los dos hallazgos corregidos. -->
+
+## 6. Throughput de los cuatro escenarios
+
+El throughput es el número de imágenes procesadas sobre el tiempo de pared
+que tardó el lote completo:
+
+$$
+X = \frac{\text{imágenes}}{\text{segundos}}
+$$
+
+| Entorno | Trabajadores | Hilos por trabajador | Concurrencia | Imágenes | Segundos | Imágenes/s |
+|---|---|---|---|---|---|---|
+| Local | 1 | 2 | 8 | 64 | | |
+| Local | 4 | 2 | 8 | 64 | | |
+| GKE | 1 | | | 64 | | |
+| GKE | 3 | | | 64 | | |
+
+<!-- PENDIENTE (Persona 3): medición en GKE con 1 y 3 réplicas. -->
+
+## 7. Gasto del crédito y apagado del clúster
+
+El clúster se borra con [`deploy/nube/apagar.sh`](../deploy/nube/apagar.sh)
+en cuanto termina la medición. El orden importa: el disco del
+PersistentVolumeClaim es un disco persistente de Compute Engine, y borrar el
+clúster no siempre lo borra. Un disco huérfano sigue cobrando después de que
+el clúster desaparece. Por eso el script primero borra los recursos de
+Kubernetes para que se libere el disco, después borra el clúster y al final
+lista clústeres, máquinas y discos del proyecto, que deben salir vacíos. Esa
+salida queda en `mediciones/nube/apagado.txt` y es la evidencia del apagado.
+
+<!-- PENDIENTE (Persona 3): cifra del tablero de facturación, orden de borrado y evidencia. -->
