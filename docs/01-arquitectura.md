@@ -24,7 +24,7 @@ flowchart LR
         T3["Trabajador 3<br/>(Python + motor C++)"]
     end
     V[("Almacenamiento<br/>entrada/ y salida/")]
-    V -- "lee el lote y escribe las salidas" --> D
+    D <-->|"lee el lote y escribe las salidas"| V
     D -- "POST /procesar" --> S
     S --> T1
     S --> T2
@@ -52,22 +52,11 @@ a `400`. Cualquier otro código de salida del motor se responde como `500`.
 
 ## 4. Cómo reparte el despachador
 
-El despachador no sabe cuántos trabajadores hay ni dónde están: pide siempre a
-`http://trabajador:8000`. Quien reparte es la capa de red. En Docker Compose,
-la resolución de nombres del servicio apunta a las réplicas; en Kubernetes lo
-hace el Service de tipo ClusterIP, que tiene una dirección fija y envía cada
-conexión nueva a una réplica lista.
+El despachador no sabe cuántos trabajadores hay ni dónde están: pide siempre a `http://trabajador:8000`. Quien reparte es la capa de red. En Docker Compose, la resolución de nombres del servicio apunta a las réplicas; en Kubernetes lo hace el Service de tipo ClusterIP, que tiene una dirección fija y envía cada conexión nueva a una réplica lista.
 
-El Service reparte **por conexión**, no por petición. Por eso el despachador
-abre una conexión nueva por cada imagen y mantiene hasta `CONCURRENCIA`
-peticiones en vuelo con un `ThreadPoolExecutor`: así las conexiones caen en
-réplicas distintas. Si reutilizara una sola conexión, casi todo el lote
-llegaría a una réplica. El reparto no es perfectamente parejo: en una prueba
-con 3 réplicas y 12 imágenes quedó en 3, 4 y 5.
+El Service reparte **por conexión**, no por petición. Por eso el despachador abre una conexión nueva por cada imagen y mantiene hasta `CONCURRENCIA` peticiones en vuelo con un `ThreadPoolExecutor`: así las conexiones caen en réplicas distintas. Si reutilizara una sola conexión, casi todo el lote llegaría a una réplica. El reparto no es perfectamente parejo: en una prueba con Compose, con 3 réplicas y 12 imágenes, quedó en 3, 4 y 5.
 
-Subir de 1 a 4 trabajadores no cambia una línea del despachador, porque solo
-cambia cuántas réplicas hay detrás del mismo nombre. Esa propiedad es la que se
-mide.
+Subir de 1 a 4 trabajadores no cambia una línea del despachador, porque solo cambia cuántas réplicas hay detrás del mismo nombre. Esa propiedad es la que se mide.
 
 ## 5. Por qué las imágenes viajan en crudo
 
@@ -77,21 +66,8 @@ $$
 \frac{4}{3}
 $$
 
-Una imagen de 1024×1024 con 3 canales ocupa $1024 \cdot 1024 \cdot 3 = 3\,145\,728$
-bytes de píxeles más 17 de cabecera, es decir, $3\,145\,745$ bytes. En base64
-ocuparía $4 \cdot \lceil 3\,145\,745 / 3 \rceil = 4\,194\,328$ bytes, o sea
-$1\,048\,583$ bytes más (cerca de 1 MiB) por cada petición. En el lote de 64
-imágenes son unos 64 MiB más que viajar por la red, además de la conversión en
-los dos extremos: el despachador codifica y el trabajador decodifica, y lo
-mismo con la respuesta. Mandar los bytes tal cual evita ese aumento y esas
-conversiones.
+Una imagen de 1024×1024 con 3 canales ocupa $1024 \cdot 1024 \cdot 3 = 3\,145\,728$ bytes de píxeles más 17 de cabecera, es decir, $3\,145\,745$ bytes. En base64 ocuparía $4 \cdot \lceil 3\,145\,745 / 3 \rceil = 4\,194\,328$ bytes, o sea $1\,048\,583$ bytes más (cerca de 1 MiB) por cada petición. En el lote de 64 imágenes son unos 64 MiB más que viajar por la red, además de la conversión en los dos extremos: el despachador codifica y el trabajador decodifica, y lo mismo con la respuesta. Mandar los bytes tal cual evita ese aumento y esas conversiones.
 
 ## 6. Por qué solo el despachador monta el almacenamiento
 
-Los trabajadores reciben y devuelven las imágenes por HTTP, así que no guardan
-estado: cualquiera puede atender cualquier petición. Si todos escribieran en el
-mismo disco, tendrían que coordinarse para no pisar los mismos archivos, y el
-disco se volvería un cuello de botella y un punto único de falla. En
-Kubernetes, además, un disco `ReadWriteOnce` solo puede montarse en un nodo, y
-uno compartido entre varios cuesta más. Con un único dueño del disco, los
-trabajadores se replican sin coordinarse.
+Los trabajadores reciben y devuelven las imágenes por HTTP, así que no guardan estado: cualquiera puede atender cualquier petición. Si todos escribieran en el mismo disco, tendrían que coordinarse para no pisar los mismos archivos, y el disco se volvería un cuello de botella y un punto único de falla. En Kubernetes, además, un disco `ReadWriteOnce` solo puede montarse en un nodo, y uno compartido entre varios cuesta más. Con un único dueño del disco, los trabajadores se replican sin coordinarse.
