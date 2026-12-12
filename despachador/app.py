@@ -26,7 +26,7 @@ def procesar(ruta):
     )
     with urllib.request.urlopen(peticion, timeout=300) as respuesta:
         resultado = respuesta.read()
-        tiempo_ms = int(respuesta.headers["X-Tiempo-Ms"])
+        tiempo_ms = float(respuesta.headers["X-Tiempo-Ms"])
         hilos = int(respuesta.headers["X-Hilos"])
         salida = DATOS / "salida" / (ruta.stem + ".pgm")
         salida.write_bytes(resultado)
