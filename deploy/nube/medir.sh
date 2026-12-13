@@ -28,6 +28,24 @@ registrar "$estado" kubectl get nodes -o wide
 registrar "$estado" kubectl get deployment,service,configmap,pvc,job -o wide
 registrar "$estado" kubectl describe deployment "$deployment"
 
+# El manifiesto del Job trae la imagen como REGISTRO/despachador:ETIQUETA, y
+# solo el flujo de Actions sustituye esas marcas. Se toman de la imagen que el
+# flujo desplegó en el trabajador, para que el despachador sea del mismo commit.
+imagen_trabajador=$(kubectl get deployment "$deployment" \
+    -o jsonpath='{.spec.template.spec.containers[0].image}')
+registro="${imagen_trabajador%/*}"
+etiqueta="${imagen_trabajador##*:}"
+if [ "$registro" = "REGISTRO" ] || [ "$etiqueta" = "ETIQUETA" ] || [ -z "$etiqueta" ]; then
+    echo "el trabajador no tiene una imagen publicada ($imagen_trabajador):" >&2
+    echo "primero hay que desplegar con el flujo de Actions" >&2
+    exit 1
+fi
+echo "Imagen del despachador: $registro/despachador:$etiqueta" | tee -a "$estado"
+job_con_imagen="$(mktemp)"
+trap 'rm -f "$job_con_imagen"' EXIT
+sed -e "s|REGISTRO|${registro}|g" -e "s|ETIQUETA|${etiqueta}|g" \
+    "$manifiesto_job" > "$job_con_imagen"
+
 for replicas in 1 3; do
     corrida="$evidencia/medicion-${replicas}-replicas.txt"
     : > "$corrida"
@@ -39,7 +57,7 @@ for replicas in 1 3; do
 
     # Un Job terminado no se reinicia: se recrea.
     kubectl delete job "$job" --ignore-not-found --wait=true
-    kubectl set env --local -f "$manifiesto_job" -o yaml \
+    kubectl set env --local -f "$job_con_imagen" -o yaml \
         TRABAJADORES="$replicas" ENTORNO=gke \
         | kubectl apply -f -
     kubectl wait --for=condition=complete "job/$job" --timeout=1800s

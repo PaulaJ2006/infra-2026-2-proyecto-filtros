@@ -1,0 +1,37 @@
+# Disco del lote: guarda las imágenes de entrada y las de salida del despachador.
+#
+# Por qué un PersistentVolumeClaim y no un emptyDir:
+#   - El lote son 64 imágenes de 1024x1024 (unos 200 MB de entrada). El
+#     despachador las genera la primera vez que arranca. Con emptyDir se
+#     regenerarían en cada corrida del Job, y medir.sh corre el Job una vez por
+#     cada número de réplicas. Con el PVC se generan una sola vez y las dos
+#     mediciones parten del mismo lote.
+#   - Las salidas quedan en el disco después de que el Job termina, y se pueden
+#     revisar sin volver a correr nada.
+#
+# Solo lo monta el despachador (ver despachador-job.yaml). Los trabajadores
+# reciben y devuelven las imágenes por HTTP y no tocan este disco, por eso se
+# pueden replicar sin coordinación.
+#
+# Sin storageClassName: se usa la clase por defecto del clúster. En GKE es un
+# disco persistente de Compute Engine, que se cobra mientras exista aunque no
+# haya ningún pod: deploy/nube/apagar.sh borra este PVC antes de borrar el
+# clúster para que el disco no quede huérfano.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lote
+  labels:
+    app: despachador
+spec:
+  # ReadWriteOnce: un solo nodo a la vez, y con un único despachador basta.
+  # ReadWriteMany pediría un sistema de archivos de red (Filestore), que cuesta
+  # más y no hace falta aquí.
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # Entrada: 64 x ~3 MB. Salida: 64 x ~1 MB (un canal). Con holgura para
+      # repetir la corrida con otros filtros sin quedarse sin espacio. GKE puede
+      # redondear hacia arriba al tamaño mínimo de su disco.
+      storage: 2Gi

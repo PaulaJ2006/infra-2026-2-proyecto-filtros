@@ -1,0 +1,26 @@
+# Service del trabajador: un nombre y una dirección fijos delante de las
+# réplicas. El despachador pide siempre a http://trabajador:8000 y Kubernetes
+# escoge una réplica lista. Es el único reparto de carga del proyecto: no hay
+# balanceador externo.
+#
+# ClusterIP significa que solo se llega desde dentro del clúster, que es lo
+# que hace falta: el despachador corre dentro y los trabajadores no se exponen
+# a internet.
+#
+# El nombre del Service (trabajador) es el mismo que en Compose, así que el
+# despachador no cambia entre los dos entornos.
+apiVersion: v1
+kind: Service
+metadata:
+  name: trabajador
+  labels:
+    app: trabajador
+spec:
+  type: ClusterIP
+  # Escoge los pods por etiqueta. Solo entran los que están listos (readiness).
+  selector:
+    app: trabajador
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

@@ -1,0 +1,86 @@
+# Compila el motor, corre las pruebas y construye las imágenes en cada push.
+#
+# No publica ni despliega nada y no necesita secretos: eso es desplegar.yml.
+# Este flujo dice si lo que se subió funciona.
+#
+# desplegar.yml lo puede exigir antes de publicar, porque también se puede
+# llamar desde otro flujo (workflow_call). En desplegar.yml:
+#
+#   jobs:
+#     probar:
+#       uses: ./.github/workflows/probar.yml
+#     publicar:
+#       needs: probar
+#       ...
+name: probar
+
+on:
+  push:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # -Werror convierte cualquier aviso en error: el enunciado pide compilar
+      # con -Wall -Wextra, y un aviso que nadie lee es un aviso que se queda.
+      - name: Compilar el motor con -Wall -Wextra -Werror
+        run: |
+          make -C motor clean
+          make -C motor CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp"
+
+      # Compara cada filtro con su salida esperada y la versión paralela con la
+      # secuencial, con 1 y con 8 hilos.
+      - name: Pruebas de corrección del motor (make test)
+        run: make -C motor test
+
+      # Misma versión de Python que la imagen del trabajador.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pruebas del trabajador contra el motor compilado
+        run: python -m unittest trabajador/test_app.py -v
+
+  imagenes:
+    needs: probar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Los Dockerfile los trae otra rama. Si todavía no están, se avisa en el
+      # resumen de la corrida y se salta la construcción en lugar de fallar.
+      - name: Comprobar que están los Dockerfile
+        id: dockerfiles
+        run: |
+          if [ -f trabajador/Dockerfile ] && [ -f despachador/Dockerfile ]; then
+            echo "listos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Faltan trabajador/Dockerfile o despachador/Dockerfile: no se construyen las imágenes."
+          fi
+
+      # Con la raíz del repositorio como contexto: el motor vive en motor/,
+      # fuera de trabajador/, y Docker no copia nada fuera del contexto.
+      # Construir ya corre `make pruebas` dentro de la imagen.
+      - name: Construir la imagen del trabajador
+        if: steps.dockerfiles.outputs.listos == 'true'
+        run: docker build -f trabajador/Dockerfile -t trabajador:ci .
+
+      - name: Construir la imagen del despachador
+        if: steps.dockerfiles.outputs.listos == 'true'
+        run: docker build -f despachador/Dockerfile -t despachador:ci .
+
+      # Arranca el trabajador de verdad y le manda una imagen. Atrapa lo que
+      # compilar no atrapa: una librería que falta en la imagen final, o un
+      # proceso que no se detiene con SIGTERM.
+      - name: Probar el contenedor del trabajador
+        if: steps.dockerfiles.outputs.listos == 'true'
+        run: bash trabajador/prueba_contenedor.sh trabajador:ci

@@ -1,0 +1,17 @@
+# Clúster, 2026-12-13 18:23:21 UTC
+$ gcloud container clusters list
+NAME: filtros-gke
+LOCATION: us-central1-a
+MASTER_VERSION: 1.36.6-gke.1146000
+MASTER_IP: 34.72.41.248
+MACHINE_TYPE: e2-standard-4
+NODE_VERSION: 1.36.6-gke.1146000
+NUM_NODES: 3
+STATUS: RUNNING
+STACK_TYPE: IPV4
+
+$ kubectl get nodes -o wide
+NAME                                         STATUS   ROLES    AGE    VERSION               INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                             KERNEL-VERSION      CONTAINER-RUNTIME
+gke-filtros-gke-default-pool-85b74834-2j4x   Ready    <none>   6m5s   v1.36.6-gke.1146000   10.128.0.3    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7
+gke-filtros-gke-default-pool-85b74834-4bfv   Ready    <none>   6m2s   v1.36.6-gke.1146000   10.128.0.5    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7
+gke-filtros-gke-default-pool-85b74834-rmtc   Ready    <none>   6m3s   v1.36.6-gke.1146000   10.128.0.4    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7

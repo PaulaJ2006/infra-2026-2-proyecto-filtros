@@ -27,6 +27,15 @@ echo "Salida esperada, calculada aparte:"
 revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/datos/gris.pgm
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"
 revisar "caja sobre la imagen de prueba" ./comparar "$trabajo/caja.ppm" tests/datos/caja.ppm
+# ecualizada.pgm lo escribió tests/referencia_ecualizar.py, que redondea con
+# enteros y no comparte código con el motor.
+./motor ecualizar tests/datos/contraste_bajo.pgm "$trabajo/ecualizada.pgm"
+revisar "ecualizar sobre la imagen de prueba" \
+    ./comparar "$trabajo/ecualizada.pgm" tests/datos/ecualizada.pgm
+
+./motor gaussiano tests/datos/gris.pgm "$trabajo/gaussiano.pgm"
+revisar "gaussiano sobre la imagen de prueba" \
+    ./comparar "$trabajo/gaussiano.pgm" tests/datos/gaussiano.pgm
 # Referencia generada con tests/referencia_sobel.py, independiente del motor.
 ./motor sobel tests/datos/gris.pgm "$trabajo/sobel.pgm"
 revisar "sobel sobre la imagen de prueba" ./comparar "$trabajo/sobel.pgm" tests/datos/sobel.pgm
@@ -60,6 +69,46 @@ for hilos in 1 8; do
         ./comparar "$trabajo/sobel-$hilos" "$trabajo/sobel-sec"
 done
 
+./motor gaussiano "$trabajo/grande.ppm" "$trabajo/gaussiano-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor gaussiano "$trabajo/grande.ppm" "$trabajo/gaussiano-$hilos"
+    revisar "gaussiano idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/gaussiano-$hilos" "$trabajo/gaussiano-sec"
+done
+
+# Ecualizar pide un canal. Se fija el número de hilos en 1 y en 8 porque el
+# enunciado exige los dos.
+./motor gris "$trabajo/grande.ppm" "$trabajo/grande-gris-eq.pgm"
+./motor ecualizar "$trabajo/grande-gris-eq.pgm" "$trabajo/ecualizar-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor ecualizar "$trabajo/grande-gris-eq.pgm" "$trabajo/ecualizar-$hilos"
+    revisar "ecualizar idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/ecualizar-$hilos" "$trabajo/ecualizar-sec"
+done
+
+# Otsu pide un canal; se compara con 1 y 8 hilos.
+./motor otsu "$trabajo/grande-gris.pgm" "$trabajo/otsu-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor otsu "$trabajo/grande-gris.pgm" "$trabajo/otsu-$hilos"
+    revisar "otsu idéntico con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/otsu-$hilos" "$trabajo/otsu-sec"
+done
+
+# La cadena completa del lote: gris, gaussiano, sobel y otsu.
+cadena_lote=gris,gaussiano,sobel,otsu
+./motor "$cadena_lote" "$trabajo/grande.ppm" "$trabajo/cadena-sec" --secuencial
+for hilos in 1 8; do
+    OMP_NUM_THREADS="$hilos" ./motor "$cadena_lote" "$trabajo/grande.ppm" "$trabajo/cadena-$hilos"
+    revisar "cadena completa con $hilos hilo(s) y secuencial" \
+        ./comparar "$trabajo/cadena-$hilos" "$trabajo/cadena-sec"
+done
+
+echo "Histograma, todas las variantes:"
+revisar "las cuatro formas de contar coinciden con 1, 2 y 8 hilos" ./histogramas
+
+echo "Gaussiano, separable contra directa:"
+revisar "separable, directa y paralelo coinciden con 1, 2 y 8 hilos" ./gaussianos
+
 echo "Filtro desconocido:"
 # El motor sale con código 1 al rechazar la cadena, así que su salida se
 # recoge antes de buscar en ella: con pipefail, la tubería heredaría ese
@@ -73,7 +122,7 @@ else
 fi
 
 echo "Cadenas que no se pueden aplicar:"
-for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal"; do
+for caso in "sobel:un canal" "gris,gris:tres canales" "otsu:un canal" "ecualizar:un canal"; do
     cadena="${caso%%:*}"
     espera="${caso##*:}"
     queja=$(./motor "$cadena" tests/datos/entrada.ppm "$trabajo/x" 2>&1 || true)

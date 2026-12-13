@@ -1,0 +1,25 @@
+# ConfigMap: los ajustes del servicio, fuera de las imágenes.
+#
+# Por qué un ConfigMap y no valores escritos dentro de la imagen o del
+# Deployment: cambiar los hilos o la cadena de filtros no obliga a reconstruir
+# ninguna imagen, y los tres valores quedan juntos y versionados.
+#
+# Quién lee cada clave:
+#   OMP_NUM_THREADS  los trabajadores (trabajador-deployment.yaml)
+#   FILTROS          el despachador (despachador-job.yaml)
+#   CONCURRENCIA     el despachador (despachador-job.yaml)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: configuracion
+  labels:
+    app: servicio-imagenes
+data:
+  # Hilos de OpenMP de cada réplica del trabajador. Tiene que ir de la mano
+  # con limits.cpu del Deployment: con más hilos que CPU permitida, Kubernetes
+  # frena el contenedor y la medición engaña.
+  OMP_NUM_THREADS: "2"
+  # Cadena de filtros por defecto, en el orden en que se aplican.
+  FILTROS: "gris,gaussiano,sobel,otsu"
+  # Peticiones en vuelo que mantiene el despachador a la vez.
+  CONCURRENCIA: "8"
