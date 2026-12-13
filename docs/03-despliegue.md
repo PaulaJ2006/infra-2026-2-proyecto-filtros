@@ -473,10 +473,82 @@ $$
 |---|---|---|---|---|---|---|
 | Local | 1 | 2 | 8 | 64 | | |
 | Local | 4 | 2 | 8 | 64 | | |
-| GKE | 1 | | | 64 | | |
-| GKE | 3 | | | 64 | | |
+| GKE | 1 | 2 | 8 | 64 | 6,45 | 9,92 |
+| GKE | 3 | 2 | 8 | 64 | 3,90 | 16,43 |
 
-<!-- PENDIENTE (Persona 3): medición en GKE con 1 y 3 réplicas. -->
+### 6.1. Medición en GKE
+
+**Montaje.** Clúster `filtros-gke` en `us-central1-a`, con 3 nodos
+`e2-standard-4` (4 vCPU y 16 GB cada uno) y GKE 1.36. El trabajador tiene
+`requests` de 1 CPU y `limits` de 2 CPU, con `OMP_NUM_THREADS=2`. El
+despachador corre como Job con `CONCURRENCIA=8`. Las dos corridas usan las
+imágenes del commit `1f017e1c8b7baec58bf44b61cf5204c9a231c6b0`, publicadas
+por el flujo de Actions, y el mismo lote de 64 imágenes de 1024x1024 guardado
+en el PVC. Las réplicas se cambiaron con `kubectl scale`; el despachador no
+cambió.
+
+**Evidencia** en [`mediciones/nube/`](../mediciones/nube/):
+
+| Archivo | Qué muestra |
+|---|---|
+| [`cluster.txt`](../mediciones/nube/cluster.txt) | El clúster `RUNNING` y sus 3 nodos `Ready` |
+| [`medicion-1-replicas.txt`](../mediciones/nube/medicion-1-replicas.txt) | Los pods, el Job `Complete` y su log: `64 imágenes en 6.45 s -> 9.92 imágenes/s` |
+| [`medicion-3-replicas.txt`](../mediciones/nube/medicion-3-replicas.txt) | Las 3 réplicas, cada una en un nodo distinto, y el log: `64 imágenes en 3.90 s -> 16.43 imágenes/s` |
+| [`service-endpoints.txt`](../mediciones/nube/service-endpoints.txt) | El Service ClusterIP con los 3 pods como endpoints, y el Deployment `3/3` |
+| [`job-pvc-pods.txt`](../mediciones/nube/job-pvc-pods.txt), [`describe-job.txt`](../mediciones/nube/describe-job.txt) | El Job, el PVC `Bound` de 2 Gi y los pods |
+
+El archivo de 3 réplicas registra que esa corrida se repitió a mano: el Job
+reportado empezó a las 19:06:14 UTC y terminó a las 19:06:33 UTC.
+
+Los segundos son los que mide el despachador: el tiempo de pared desde la
+primera petición hasta la última respuesta, con lectura y escritura de los
+archivos incluidas. No incluyen la generación del lote, que se hace antes de
+empezar a contar. Por eso la duración del Job que muestra `kubectl` (22 s y
+19 s) es mayor.
+
+### 6.2. Lectura de las cifras en GKE
+
+Con 3 réplicas el throughput sube de 9,92 a 16,43 imágenes/s: **1,66 veces,
+con 3 veces más CPU para los trabajadores**. La eficiencia del escalado
+horizontal es
+
+$$
+E = \frac{X_3 / X_1}{3} = \frac{16{,}43 / 9{,}92}{3} \approx 0{,}55
+$$
+
+El despachador reporta también el tiempo medio del motor, sacado de la
+cabecera `X-Tiempo-Ms` de cada respuesta, y ese número explica la mayor parte
+de la diferencia:
+
+| Réplicas | Peticiones en vuelo por réplica | Tiempo medio del motor (ms) | Tiempo por petición (ms) | Parte del motor |
+|---|---|---|---|---|
+| 1 | 8 | 448 | 806 | 56 % |
+| 3 | 8 / 3 ≈ 2,7 | 162 | 487 | 33 % |
+
+El tiempo por petición sale de la ley de Little: con $N = 8$ peticiones en
+vuelo durante todo el lote, $R = N / X$, es decir, 8 / 9,92 y 8 / 16,43.
+
+- **Con una réplica, el motor compite consigo mismo.** Ocho peticiones llegan
+  a la vez a un pod limitado a 2 CPU, y cada una lanza el motor con 2 hilos:
+  unos 16 hilos para 2 núcleos. Cada imagen tarda 448 ms, aunque el cálculo
+  no cambió. Con 3 réplicas caben unas 2,7 peticiones por pod, y el tiempo
+  baja a 162 ms, casi en la misma proporción (448 / 162 ≈ 2,8).
+- **Lo que queda fuera del motor no se reduce.** Restando el motor al tiempo
+  por petición quedan unos 358 ms con 1 réplica y 325 ms con 3. Ese resto,
+  casi igual en las dos corridas, es lo que no escala con las réplicas: ahí
+  están mover unos 3 MB de ida y 1 MB de vuelta por imagen, leer y escribir en
+  el disco del PVC, el trabajo de Python en el despachador y en el trabajador,
+  y la espera en cola. Con 3 réplicas es dos tercios del tiempo de cada
+  petición, y por eso 3 veces más CPU dan 1,66 veces más throughput.
+- **No se midió cuál de esas partes pesa más.** El despachador tiene un
+  límite de 0,5 CPU para atender 8 hilos, y el disco del PVC es un disco
+  balanceado de 2 Gi; los dos son sospechosos razonables. Separarlos habría
+  pedido otra corrida midiendo la red y el disco por aparte, y el clúster ya
+  se había borrado para cuidar el crédito.
+- **El reparto entre réplicas no fue verificado imagen por imagen.** El
+  Service muestra los 3 pods como endpoints, y la caída del tiempo del motor
+  es la que daría un reparto parejo, pero los logs no dicen cuántas imágenes
+  atendió cada pod. En Compose, con 3 réplicas y 12 imágenes, quedó 3, 4 y 5.
 
 ## 7. Gasto del crédito y apagado del clúster
 
@@ -489,4 +561,66 @@ Kubernetes para que se libere el disco, después borra el clúster y al final
 lista clústeres, máquinas y discos del proyecto, que deben salir vacíos. Esa
 salida queda en `mediciones/nube/apagado.txt` y es la evidencia del apagado.
 
-<!-- PENDIENTE (Persona 3): cifra del tablero de facturación, orden de borrado y evidencia. -->
+### 7.1. Orden de borrado y evidencia
+
+```console
+$ bash deploy/nube/apagar.sh infra-filtros-proyecto-2026 filtros-gke us-central1-a
+```
+
+El script hace, en este orden:
+
+1. `kubectl delete -f deploy/nube/ --ignore-not-found --wait=true`: borra el
+   Deployment, el Service, el ConfigMap, el Job y el PVC, y espera a que se
+   libere el disco.
+2. `gcloud container clusters delete filtros-gke --location=us-central1-a --quiet`:
+   borra el clúster y sus 3 nodos.
+3. Lista clústeres, máquinas y discos del proyecto.
+
+[`mediciones/nube/apagado.txt`](../mediciones/nube/apagado.txt) registra el
+borrado a las 19:10 UTC del 13 de diciembre (`Deleted
+[.../zones/us-central1-a/clusters/filtros-gke]`) y la comprobación:
+
+```text
+$ gcloud container clusters list --project=infra-filtros-proyecto-2026
+
+$ gcloud compute instances list --project=infra-filtros-proyecto-2026
+Listed 0 items.
+
+$ gcloud compute disks list --project=infra-filtros-proyecto-2026
+Listed 0 items.
+```
+
+Sin clústeres, sin máquinas y **sin discos**: el disco del PVC no quedó
+huérfano. El paso 1 no aparece en `apagado.txt` porque el script solo
+registra los comandos de `gcloud`. Que no quede ningún disco es la evidencia
+de que se cumplió.
+
+El clúster estuvo encendido unos 53 minutos: en `cluster.txt` los nodos
+tienen 6 minutos de edad a las 18:23 UTC, y se borraron a las 19:10 UTC.
+
+### 7.2. Gasto del crédito
+
+**Al cerrar el informe, el tablero de facturación todavía no mostraba el costo
+de la medición.** Se consultó el 13 de diciembre de 2026 a las 15:40 (hora de
+Colombia, 20:40 UTC), una hora y media después de borrar el clúster. El
+informe «Servicios de este mes» de la cuenta de facturación para educación
+marca **USD 0,00** del 1 al 13 de diciembre, con USD 0,00 en ahorros, y el
+crédito seguía completo:
+
+![Informe de facturación del 1 al 13 de diciembre de 2026, agrupado por proyecto: USD 0,00 en el periodo y USD 0,00 en ahorros](capturas/facturacion.png)
+
+Que los ahorros también estén en cero dice que el crédito todavía no ha
+cubierto ningún cargo: los costos del clúster aún no estaban registrados.
+Google Cloud tarda hasta 24 horas en mostrar los costos en sus informes.
+
+<!-- Actualizar con la cifra del tablero si aparece antes del PR final. -->
+
+| Concepto | Valor |
+|---|---|
+| Gasto según el tablero, al 13 de diciembre a las 20:40 UTC | USD 0,00 (los cargos de la medición aún no aparecían) |
+| Crédito | USD 50 por integrante, sin descontar todavía |
+| Tiempo encendido del clúster | ~53 min, de las 18:17 a las 19:10 UTC (3 nodos `e2-standard-4`) |
+| Recursos que quedaron cobrando | Ninguno: 0 clústeres, 0 máquinas y 0 discos (ver 7.1) |
+
+El gasto se mantuvo bajo porque el clúster se creó justo antes de medir y se
+borró en cuanto terminó la segunda corrida, con el disco del PVC incluido.
