@@ -9,10 +9,12 @@ llamado a mano: la capa HTTP no debe cambiar ni un píxel.
 
 import http.client
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -76,15 +78,73 @@ class PruebasDelTrabajador(unittest.TestCase):
         respuesta, _ = self.pedir("GET", "/readyz")
         self.assertEqual(respuesta.status, 200)
 
-    def test_readyz_sin_motor_responde_503(self):
-        servidor = levantar(motor="/no/existe/motor")
+    def readyz_con(self, motor):
+        """Levanta un servidor con ese `motor` y devuelve (estado, cuerpo) de /readyz."""
+        servidor = levantar(motor=motor)
         try:
             conexion = http.client.HTTPConnection("127.0.0.1", servidor.server_address[1])
             conexion.request("GET", "/readyz")
-            self.assertEqual(conexion.getresponse().status, 503)
+            respuesta = conexion.getresponse()
+            cuerpo = respuesta.read().decode()
             conexion.close()
+            return respuesta.status, cuerpo
         finally:
             detener(servidor)
+
+    def falso_motor(self, contenido, ejecutable=True):
+        """Escribe un archivo que hace de motor y devuelve su ruta."""
+        carpeta = tempfile.mkdtemp(prefix="falso-motor-")
+        self.addCleanup(shutil.rmtree, carpeta, ignore_errors=True)
+        ruta = os.path.join(carpeta, "motor")
+        with open(ruta, "wb") as f:
+            f.write(contenido)
+        os.chmod(ruta, 0o755 if ejecutable else 0o644)
+        return ruta
+
+    def test_readyz_sin_motor_responde_503(self):
+        estado, _ = self.readyz_con("/no/existe/motor")
+        self.assertEqual(estado, 503)
+
+    def test_readyz_con_un_binario_corrupto_responde_503(self):
+        # Existe y es ejecutable, pero no es un programa: es lo que pasaría con
+        # un archivo truncado. La comprobación anterior (existe y es ejecutable)
+        # lo daba por bueno.
+        estado, cuerpo = self.readyz_con(self.falso_motor(b"\x00\x01basura\xff" * 50))
+        self.assertEqual(estado, 503)
+        self.assertIn("no se pudo ejecutar", cuerpo)
+
+    def test_readyz_con_un_binario_que_no_es_el_motor_responde_503(self):
+        # Corre y sale con 0: ejecutable y sano, pero no contesta como el motor.
+        estado, cuerpo = self.readyz_con(self.falso_motor(b"#!/bin/sh\nexit 0\n"))
+        self.assertEqual(estado, 503)
+        self.assertIn("código 0", cuerpo)
+
+    def test_readyz_con_el_error_del_cargador_responde_503(self):
+        # Así sale un binario al que le falta libgomp: el cargador lo mata con
+        # 127 antes de que empiece main().
+        falso = b"#!/bin/sh\necho 'error while loading shared libraries: libgomp.so.1' >&2\nexit 127\n"
+        estado, cuerpo = self.readyz_con(self.falso_motor(falso))
+        self.assertEqual(estado, 503)
+        self.assertIn("127", cuerpo)
+
+    def test_readyz_con_un_motor_que_se_cuelga_responde_503_sin_quedarse_esperando(self):
+        anterior = app.TIEMPO_READYZ_S
+        app.TIEMPO_READYZ_S = 0.3
+        try:
+            inicio = time.monotonic()
+            estado, cuerpo = self.readyz_con(self.falso_motor(b"#!/bin/sh\nexec sleep 30\n"))
+            segundos = time.monotonic() - inicio
+        finally:
+            app.TIEMPO_READYZ_S = anterior
+        self.assertEqual(estado, 503)
+        self.assertIn("no contestó", cuerpo)
+        self.assertLess(segundos, 5)
+
+    def test_readyz_acepta_lo_que_contesta_como_el_motor(self):
+        # El contrato: sin argumentos, uso en stderr y código 2.
+        correcto = b"#!/bin/sh\necho 'uso: motor <filtros> <entrada> <salida>' >&2\nexit 2\n"
+        estado, _ = self.readyz_con(self.falso_motor(correcto))
+        self.assertEqual(estado, 200)
 
     def test_procesar_devuelve_lo_mismo_que_el_motor(self):
         for filtros in ("gris", "caja", "gris,caja"):
