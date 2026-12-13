@@ -76,6 +76,26 @@ revisar "sobel sobre una imagen de color responde 400" \
     test "$(curl -s -o /dev/null -w '%{http_code}' --data-binary "@$entrada" \
         "$base/procesar?filtros=sobel")" = 400
 
+echo "Un motor que no responde:"
+# La sonda de readiness tiene que ejecutar el motor, no solo mirar que exista:
+# /bin/true existe, es ejecutable y corre, pero no contesta como el motor. Un
+# binario al que le falta libgomp falla igual, por otra vía.
+roto=$(docker run -d -p 127.0.0.1::8000 -e MOTOR=/bin/true "$imagen") || exit 1
+puerto_roto=$(docker port "$roto" 8000/tcp | head -n 1 | sed 's/.*://')
+vivo=no
+for _ in $(seq 1 30); do
+    if curl -fs "http://127.0.0.1:$puerto_roto/healthz" > /dev/null 2>&1; then
+        vivo=si
+        break
+    fi
+    sleep 1
+done
+revisar "con un motor que no es el motor, /healthz responde 200 (el proceso vive)" \
+    test "$vivo" = si
+revisar "y /readyz responde 503 (no se le manda tráfico)" \
+    test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$puerto_roto/readyz")" = 503
+docker rm -f "$roto" > /dev/null 2>&1
+
 echo "Parada:"
 # Kubernetes detiene los pods con SIGTERM. Un proceso 1 de Python sin manejador
 # lo ignora y termina muerto con SIGKILL a los 30 s (código 137).

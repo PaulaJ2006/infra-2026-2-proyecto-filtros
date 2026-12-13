@@ -8,7 +8,8 @@ Rutas:
         400: filtro desconocido, cadena que no se puede aplicar o imagen
              ilegible. El cuerpo es el motivo, en texto.
     GET /healthz   el proceso está vivo.
-    GET /readyz    el motor está disponible y se puede pedir trabajo.
+    GET /readyz    el motor existe, arranca y contesta: 200; si no, 503 con el
+                   motivo. Se ejecuta de verdad (sin argumentos, ~2 ms).
 
 Solo usa la biblioteca estándar: no hay nada que instalar con pip.
 """
@@ -30,6 +31,37 @@ MAXIMO_POR_DEFECTO = 64 * 1024 * 1024
 # Si el motor tarda más que esto, algo anda mal (un lote entero de 64 imágenes
 # de 1024x1024 tarda segundos, no minutos).
 LIMITE_DE_TIEMPO_S = 120
+
+
+# Arrancar el motor sin argumentos tarda unos 2 ms. El tiempo de espera solo
+# existe para que una sonda no se quede colgada si el motor se atasca.
+TIEMPO_READYZ_S = 2
+
+
+def comprobar_motor(motor):
+    """Devuelve (True, "") si el motor arranca y contesta como el motor.
+
+    No basta con que el archivo exista y sea ejecutable: un binario corrupto, o
+    uno al que le falta una biblioteca (libgomp, la de OpenMP), existe y es
+    ejecutable y aun así no corre. Se ejecuta sin argumentos, y el motor
+    responde imprimiendo su uso y saliendo con código 2 sin leer ninguna
+    imagen. Esa respuesta es la que se exige: un binario que sale con 0, o con
+    el 127 con que el cargador mata a uno al que le falta una biblioteca, o que
+    imprime otra cosa, no es este motor.
+    """
+    try:
+        proceso = subprocess.run([motor], capture_output=True, timeout=TIEMPO_READYZ_S)
+    except subprocess.TimeoutExpired:
+        return False, "no contestó en %s s" % TIEMPO_READYZ_S
+    except OSError as error:
+        return False, "no se pudo ejecutar: %s" % error
+    if proceso.returncode != 2 or not proceso.stderr.startswith(b"uso:"):
+        detalle = proceso.stderr.decode("utf-8", "replace").strip().splitlines()
+        return False, "salió con código %d%s" % (
+            proceso.returncode,
+            ": " + detalle[0] if detalle else "",
+        )
+    return True, ""
 
 
 def hilos_del_motor():
@@ -89,11 +121,11 @@ class Trabajador(BaseHTTPRequestHandler):
         if ruta == "/healthz":
             self.responder(200, "ok\n")
         elif ruta == "/readyz":
-            motor = self.server.motor
-            if os.path.isfile(motor) and os.access(motor, os.X_OK):
+            listo, motivo = comprobar_motor(self.server.motor)
+            if listo:
                 self.responder(200, "listo\n")
             else:
-                self.responder(503, "el motor no está disponible: %s\n" % motor)
+                self.responder(503, "el motor %s no responde: %s\n" % (self.server.motor, motivo))
         elif ruta == "/procesar":
             self.responder(405, "usa POST\n", cabeceras=[("Allow", "POST")])
         else:
