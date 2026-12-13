@@ -97,7 +97,7 @@ Tiene dos jobs; el segundo espera al primero.
 |---|---|---|
 | `probar` | Compilar con `-Wall -Wextra -Werror` | Cualquier aviso del compilador rompe el flujo. El enunciado pide `-Wall -Wextra`, y un aviso que nadie lee es un aviso que se queda. |
 | `probar` | `make test` | La salida de cada filtro contra la esperada, y paralelo contra secuencial con 1 y 8 hilos |
-| `probar` | `python -m unittest trabajador/test_app.py` | La capa HTTP contra el motor compilado: salida idéntica, 400, 413, conexión reutilizada, peticiones simultáneas |
+| `probar` | `python -m unittest trabajador/test_app.py` | La capa HTTP contra el motor compilado: salida idéntica, 400, 413, conexión reutilizada, peticiones simultáneas, y `/readyz` con un binario corrupto, que no es el motor, que falla al cargar o que se cuelga |
 | `imagenes` | `docker build` del trabajador y del despachador, con la raíz como contexto | Que las imágenes se construyen. La del trabajador vuelve a correr `make pruebas` dentro. |
 | `imagenes` | [`prueba_contenedor.sh`](../trabajador/prueba_contenedor.sh) | Lo que solo existe dentro del contenedor, ver abajo |
 
@@ -105,7 +105,15 @@ Tiene dos jobs; el segundo espera al primero.
 imagen de verdad y comprueba: que `/readyz` responde, que `gris` devuelve un
 PGM con las cabeceras `X-Tiempo-Ms` y `X-Hilos`, que `X-Hilos` vale lo que se
 le pasó por `OMP_NUM_THREADS`, que un filtro desconocido y `sobel` sobre color
-dan 400, y que **SIGTERM detiene el proceso con código 0 en menos de 10 s**.
+dan 400, que **una imagen arrancada con un motor que no responde deja `/readyz`
+en 503** mientras el proceso sigue vivo, y que **SIGTERM detiene el proceso con
+código 0 en menos de 10 s**.
+
+`/readyz` no se conforma con que el binario exista y sea ejecutable: lo corre
+sin argumentos y exige lo que el motor contesta (su uso en `stderr` y código
+2). Cuesta unos 2 ms y tiene un tiempo de espera de 2 s. Así, un binario
+corrupto, o al que le falta `libgomp`, existe y es ejecutable pero no pasa la
+sonda, y Kubernetes no le manda tráfico.
 Esto último importa en Kubernetes, que detiene los pods con SIGTERM: el
 proceso 1 de Python lo ignora si no tiene manejador, y el pod esperaría el
 periodo de gracia entero (30 s) para terminar muerto con SIGKILL, código 137.
@@ -121,6 +129,6 @@ Dos decisiones de diseño:
 **Qué se comprobó.** Los pasos se reprodujeron en local: el motor compila con
 `-Werror` sin un solo aviso, pasan `make test` y las 15 pruebas del
 trabajador, se construyen las dos imágenes y la prueba del contenedor pasa sus
-diez comprobaciones. **El flujo no se ha ejecutado todavía en GitHub Actions.**
+doce comprobaciones. **El flujo no se ha ejecutado todavía en GitHub Actions.**
 
 <!-- PENDIENTE (Persona 2): enlace a la primera corrida en verde de `probar` en GitHub Actions. -->

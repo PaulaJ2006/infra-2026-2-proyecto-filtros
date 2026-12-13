@@ -152,7 +152,7 @@ $ curl -s --data-binary @motor/tests/datos/entrada.ppm \
 |---|---|
 | `POST /procesar?filtros=gris,sobel` | La imagen procesada, con las cabeceras `X-Tiempo-Ms` y `X-Hilos`. Filtro desconocido, cadena imposible o imagen ilegible dan 400 con el motivo; un cuerpo mayor de 64 MB, 413 |
 | `GET /healthz` | 200 si el proceso está vivo |
-| `GET /readyz` | 200 si el motor está disponible, 503 si no |
+| `GET /readyz` | 200 si el motor existe, arranca y contesta; 503 con el motivo si no. Ejecuta el motor sin argumentos (unos 2 ms, con tiempo de espera de 2 s), así que un binario corrupto o sin `libgomp` no recibe tráfico |
 
 Sus pruebas arrancan el servidor contra el motor de verdad:
 
