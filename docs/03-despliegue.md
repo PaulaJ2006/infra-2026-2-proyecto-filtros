@@ -131,7 +131,56 @@ registryUri: us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros
 
 Las etiquetas del repositorio son inmutables: una vez publicada, una etiqueta no se puede cambiar. Esto importa porque con una etiqueta como latest, un pod que se reinicia podría descargar una versión más nueva de la imagen sin que nadie lo haya desplegado, y el YAML no cambiaría, así que kubectl apply no actualiza los pods existentes. Con el hash del commit como etiqueta, cada imagen se identifica por el hash del commit que la construyó, y desde un pod en ejecución se puede llegar al commit exacto. El costo es que si se vuelve a ejecutar el flujo con el mismo commit, el push es rechazado, porque la etiqueta ya existe; la solución es hacer un commit nuevo.
 
-<!-- PENDIENTE (Persona 4): creación del clúster con crear-cluster.sh, una vez creado. -->
+### El clúster
+
+El clúster lo crea [`crear-cluster.sh`](../deploy/nube/crear-cluster.sh) y no
+la consola web, para que quede reproducible:
+
+```console
+$ bash deploy/nube/crear-cluster.sh infra-filtros-proyecto-2026 filtros-gke us-central1-a
+```
+
+| Decisión | Valor | Por qué |
+|---|---|---|
+| Nodos | 3 máquinas `e2-standard-4` (4 vCPU, 16 GB), zona `us-central1-a` | Cada trabajador pide 1 CPU y puede llegar a 2. Con una máquina por réplica, las tres no compiten por los mismos núcleos, que es lo que se quiere medir. Kubernetes no obliga a repartirlas así, pero en la corrida cada pod quedó en un nodo distinto ([`service-endpoints.txt`](../mediciones/nube/service-endpoints.txt) y [`estado-cluster.txt`](../mediciones/nube/estado-cluster.txt)). |
+| Cuota | Sobra | Antes de crearlo se revisó: `CPUS` 200, `E2_CPUS` 24 y `CPUS_ALL_REGIONS` 24, con 0 en uso. Los 3 nodos necesitan 12. |
+| Disco de cada nodo | 50 GB | Lo suficiente para las imágenes. El valor por defecto es de 100 GB. |
+
+**Lo que hubo que resolver.** La creación falló tres veces antes de funcionar, y
+cada causa venía de la organización y no del código:
+
+1. **El proyecto no tenía la red `default`.** GKE la pide por defecto, y el
+   error fue `Project has no network named "default"`. Se creó con
+   `gcloud compute networks create default --subnet-mode=auto`, y ese paso
+   quedó en el script.
+2. **La organización prohíbe las IP externas en las máquinas**
+   (`constraints/compute.vmExternalIpAccess`), y las tres máquinas se rechazaron
+   al arrancar. Se creó un **clúster privado**: nodos sin IP externa
+   (`--enable-private-nodes`) y acceso privado a Google en la subred, para que
+   los nodos sigan llegando a Artifact Registry.
+3. **`kubectl` no llegaba al clúster** (`i/o timeout`). Un clúster privado
+   trae las *redes autorizadas* activadas y con una lista vacía, y con la lista
+   vacía nadie llega a la API. Se resolvió con
+   `--master-authorized-networks=0.0.0.0/0`. **Es una decisión con un costo:**
+   la API queda abierta a cualquier IP, y la protege solo la autenticación de
+   Google. Se eligió así porque las máquinas de GitHub Actions cambian de IP en
+   cada corrida y tienen que llegar a la API para aplicar los manifiestos. En
+   un proyecto real se usaría una lista de rangos o un acceso privado.
+4. **El permiso del registro.** Los nodos bajan las imágenes con la cuenta de
+   servicio de Compute Engine, que no tenía ningún rol en el proyecto. La
+   cuenta del script no puede cambiar permisos del repositorio, así que el
+   Propietario del proyecto dio `roles/artifactregistry.reader`. El script
+   comprueba primero si ya está dado, y si falta se detiene con un mensaje
+   claro **antes** de crear nada que cobre.
+
+**Qué se comprobó y qué no.** El clúster que se midió se creó con el script en
+una versión intermedia, más dos arreglos hechos a mano: la red `default` y las
+redes autorizadas, que después se pasaron al script. **La versión final del
+script no se ejecutó completa desde cero**, porque cada ejecución cuesta
+crédito y la entrega era ese mismo día. El clúster estuvo encendido algo menos
+de una hora. Evidencia en [`cluster.txt`](../mediciones/nube/cluster.txt)
+(creación) y [`apagado.txt`](../mediciones/nube/apagado.txt) (clústeres,
+máquinas y discos, vacíos).
 
 <!-- PENDIENTE (Persona 1): Deployment, Service y ConfigMap, con la justificación de requests y limits. -->
 
@@ -354,7 +403,58 @@ una copia en `/tmp/manifiestos`, sin tocar los archivos versionados). Así el
 Deployment del trabajador y el Job del despachador siempre usan imágenes del
 mismo commit.
 
-<!-- PENDIENTE (Persona 4): aplicar los manifiestos, rollout status y evidencia. -->
+### 4.3. Aplicar los manifiestos y esperar el despliegue
+
+Después de publicar, el flujo [`desplegar.yml`](../.github/workflows/desplegar.yml)
+conecta `kubectl` al clúster, sustituye las marcas de los manifiestos, los
+aplica y espera el despliegue:
+
+1. **Conectar** con `google-github-actions/get-gke-credentials`.
+2. **Sustituir** `REGISTRO` y `ETIQUETA` por el registro y el hash del commit
+   (`${{ github.sha }}`) en una copia de cada manifiesto.
+3. **Quitar** `despachador-job.yaml` de esa copia.
+4. **Aplicar** con `kubectl apply` y esperar con
+   `kubectl rollout status deployment/trabajador --timeout=300s`.
+5. **Dejar** en el resumen de la corrida los pods y sus nodos.
+
+**Por qué la etiqueta va dentro del YAML y no con `kubectl set image`.** El
+ejemplo del enunciado hace `set image` y después `apply`, y ese `apply` puede
+devolver la imagen a lo que diga el archivo. Si el hash se escribe en el
+manifiesto antes de aplicarlo, el archivo y la imagen dicen lo mismo y no hay
+nada que revertir.
+
+**Por qué el Job no se aplica en el flujo.** La plantilla de pod de un Job no se
+puede modificar con `apply`, así que el segundo despliegue fallaría con
+`field is immutable`. Además, correría el lote de 64 imágenes en cada push. El
+Job lo crea `medir.sh`, con la imagen que el flujo dejó desplegada.
+
+**Evidencia.** Corrida de `desplegar`:(https://github.com/PaulaJ2006/infra-2026-2-proyecto-filtros/actions/runs/49148259730)
+
+| Imagen | Etiqueta (hash del commit) | Digest |
+|---|---|---|
+| trabajador | `1f017e1c8b7baec58bf44b61cf5204c9a231c6b0` | `sha256:ffb3a835695fa56bea9919409969c5e6b9432172197e92b0fcb3bd400bf2713b` |
+| despachador | `1f017e1c8b7baec58bf44b61cf5204c9a231c6b0` | `sha256:a905930c7a5147a800c32ba5763d51f11e07496e842192acef62bd85e9272c05` |
+
+![Resumen de la corrida de desplegar: imágenes publicadas con el hash del commit y los tres pods trabajador en Running, cada uno en un nodo distinto](capturas/desplegar-resumen.png)
+
+![Paso "Aplicar los manifiestos": se crean el ConfigMap, el PVC, el Deployment y el Service, y el despliegue termina con "successfully rolled out"](capturas/desplegar-rollout.png)
+
+
+El resumen de la corrida muestra los tres pods `trabajador` en `Running`, `1/1`,
+con 0 reinicios, cada uno en un nodo distinto. Más evidencia del clúster en
+[`service-endpoints.txt`](../mediciones/nube/service-endpoints.txt): el Service
+`trabajador` es de tipo `ClusterIP` y tiene tres endpoints.
+
+**Qué pasó en la primera corrida.** Falló en el paso de autenticarse
+(`invalid_target ... audience`), porque el secreto `WIF_PROVIDER` no tenía la
+ruta exacta del proveedor. Como falló **antes** de publicar, ninguna etiqueta
+quedó ocupada y se pudo repetir con el mismo commit. Se corrigió guardando de
+nuevo el secreto con el valor que devuelve `gcloud iam workload-identity-pools
+providers describe`.
+
+**Para que no quede una marca roja.** El flujo ignora los cambios que solo
+tocan `docs/`, `mediciones/` y archivos `.md`. Así, subir el informe y la
+evidencia con el clúster ya apagado no dispara un despliegue que fallaría.
 
 ## 5. Calidad de código con SonarQube
 
