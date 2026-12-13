@@ -1,0 +1,12 @@
+$ kubectl get service trabajador -o wide
+NAME         TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)    AGE   SELECTOR
+trabajador   ClusterIP   34.118.237.250   <none>        8000/TCP   18m   app=trabajador
+
+$ kubectl get endpoints trabajador
+Warning: v1 Endpoints is deprecated in v1.33+; use discovery.k8s.io/v1 EndpointSlice
+NAME         ENDPOINTS                                       AGE
+trabajador   10.92.0.16:8000,10.92.1.7:8000,10.92.2.4:8000   18m
+
+$ kubectl get deployment trabajador -o wide
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                                                                                               SELECTOR
+trabajador   3/3     3            3           18m   trabajador   us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/trabajador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0   app=trabajador

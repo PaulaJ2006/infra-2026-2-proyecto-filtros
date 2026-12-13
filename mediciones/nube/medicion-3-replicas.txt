@@ -1,0 +1,26 @@
+# Lote con 3 réplica(s), 2026-12-13 18:57:58 UTC
+$ kubectl get pods -l app=trabajador -o wide
+NAME                          READY   STATUS    RESTARTS   AGE     IP           NODE                                         NOMINATED NODE   READINESS GATES
+trabajador-76cb5c986d-766sq   1/1     Running   0          1s      10.92.0.16   gke-filtros-gke-default-pool-85b74834-2j4x   <none>           <none>
+trabajador-76cb5c986d-jhwmw   1/1     Running   0          7m12s   10.92.2.4    gke-filtros-gke-default-pool-85b74834-4bfv   <none>           <none>
+trabajador-76cb5c986d-m5zsv   1/1     Running   0          1s      10.92.1.7    gke-filtros-gke-default-pool-85b74834-rmtc   <none>           <none>
+
+# Lote con 3 réplicas (repetido a mano), 2026-12-13 19:08:23 UTC
+$ kubectl get pods -l app=trabajador -o wide
+NAME                          READY   STATUS    RESTARTS   AGE   IP           NODE                                         NOMINATED NODE   READINESS GATES
+trabajador-76cb5c986d-766sq   1/1     Running   0          10m   10.92.0.16   gke-filtros-gke-default-pool-85b74834-2j4x   <none>           <none>
+trabajador-76cb5c986d-jhwmw   1/1     Running   0          17m   10.92.2.4    gke-filtros-gke-default-pool-85b74834-4bfv   <none>           <none>
+trabajador-76cb5c986d-m5zsv   1/1     Running   0          10m   10.92.1.7    gke-filtros-gke-default-pool-85b74834-rmtc   <none>           <none>
+
+$ kubectl get job despachador -o wide
+NAME          STATUS     COMPLETIONS   DURATION   AGE    CONTAINERS    IMAGES                                                                                                                SELECTOR
+despachador   Complete   1/1           19s        2m9s   despachador   us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/despachador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0   batch.kubernetes.io/controller-uid=5be17a34-ac8c-421e-8c42-fbb0b8b56d92
+
+$ kubectl logs job/despachador
+64 imágenes en 3.90 s -> 16.43 imágenes/s
+hilos por trabajador: 2, tiempo medio del motor: 162 ms
+
+$ tiempos del Job
+inicio: 2026-12-13T19:06:14Z
+fin:    2026-12-13T19:06:33Z
+
