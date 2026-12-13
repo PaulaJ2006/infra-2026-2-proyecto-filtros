@@ -1,0 +1,19 @@
+# Lote con 1 réplica(s), 2026-12-13 18:57:33 UTC
+$ kubectl get pods -l app=trabajador -o wide
+NAME                          READY   STATUS      RESTARTS   AGE     IP          NODE                                         NOMINATED NODE   READINESS GATES
+trabajador-76cb5c986d-jhwmw   1/1     Running     0          6m46s   10.92.2.4   gke-filtros-gke-default-pool-85b74834-4bfv   <none>           <none>
+trabajador-76cb5c986d-mrglm   0/1     Completed   0          6m46s   10.92.1.5   gke-filtros-gke-default-pool-85b74834-rmtc   <none>           <none>
+
+$ kubectl get job despachador -o wide
+NAME          STATUS     COMPLETIONS   DURATION   AGE   CONTAINERS    IMAGES                                                                                                                SELECTOR
+despachador   Complete   1/1           22s        23s   despachador   us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/despachador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0   batch.kubernetes.io/controller-uid=4c370fc4-0bf8-4491-8991-14fda06170db
+
+$ kubectl logs job/despachador
+preparando el lote: 64 imágenes de 1024x1024 en /datos/entrada
+64 imágenes en 6.45 s -> 9.92 imágenes/s
+hilos por trabajador: 2, tiempo medio del motor: 448 ms
+
+$ kubectl get job despachador -o jsonpath={"inicio: "}{.status.startTime}{"\nfin:    "}{.status.completionTime}{"\n"}
+inicio: 2026-12-13T18:57:35Z
+fin:    2026-12-13T18:57:57Z
+

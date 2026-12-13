@@ -1,0 +1,11 @@
+NAME                    STATUS     COMPLETIONS   DURATION   AGE     CONTAINERS    IMAGES                                                                                                                SELECTOR
+job.batch/despachador   Complete   1/1           19s        2m10s   despachador   us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/despachador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0   batch.kubernetes.io/controller-uid=5be17a34-ac8c-421e-8c42-fbb0b8b56d92
+
+NAME                         STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE   VOLUMEMODE
+persistentvolumeclaim/lote   Bound    pvc-61737dfc-564b-4dc9-af14-307bcceec205   2Gi        RWO            standard-rwo   <unset>                 17m   Filesystem
+
+NAME                              READY   STATUS      RESTARTS   AGE     IP           NODE                                         NOMINATED NODE   READINESS GATES
+pod/despachador-gthkb             0/1     Completed   0          2m11s   10.92.2.5    gke-filtros-gke-default-pool-85b74834-4bfv   <none>           <none>
+pod/trabajador-76cb5c986d-766sq   1/1     Running     0          10m     10.92.0.16   gke-filtros-gke-default-pool-85b74834-2j4x   <none>           <none>
+pod/trabajador-76cb5c986d-jhwmw   1/1     Running     0          17m     10.92.2.4    gke-filtros-gke-default-pool-85b74834-4bfv   <none>           <none>
+pod/trabajador-76cb5c986d-m5zsv   1/1     Running     0          10m     10.92.1.7    gke-filtros-gke-default-pool-85b74834-rmtc   <none>           <none>

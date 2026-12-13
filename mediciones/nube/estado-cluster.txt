@@ -1,0 +1,69 @@
+# Estado del clúster, 2026-12-13 18:57:30 UTC
+$ kubectl get nodes -o wide
+NAME                                         STATUS   ROLES    AGE   VERSION               INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                             KERNEL-VERSION      CONTAINER-RUNTIME
+gke-filtros-gke-default-pool-85b74834-2j4x   Ready    <none>   40m   v1.36.6-gke.1146000   10.128.0.3    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7
+gke-filtros-gke-default-pool-85b74834-4bfv   Ready    <none>   40m   v1.36.6-gke.1146000   10.128.0.5    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7
+gke-filtros-gke-default-pool-85b74834-rmtc   Ready    <none>   40m   v1.36.6-gke.1146000   10.128.0.4    <none>        Container-Optimized OS from Google   6.12.114+ (amd64)   containerd://2.2.7
+
+$ kubectl get deployment,service,configmap,pvc,job -o wide
+NAME                         READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES                                                                                                               SELECTOR
+deployment.apps/trabajador   3/3     3            3           6m44s   trabajador   us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/trabajador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0   app=trabajador
+
+NAME                 TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)    AGE     SELECTOR
+service/kubernetes   ClusterIP   34.118.224.1     <none>        443/TCP    42m     <none>
+service/trabajador   ClusterIP   34.118.237.250   <none>        8000/TCP   6m44s   app=trabajador
+
+NAME                         DATA   AGE
+configmap/configuracion      3      6m45s
+configmap/kube-root-ca.crt   1      41m
+
+NAME                         STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE     VOLUMEMODE
+persistentvolumeclaim/lote   Pending                                      standard-rwo   <unset>                 6m45s   Filesystem
+
+$ kubectl describe deployment trabajador
+Name:                   trabajador
+Namespace:              default
+CreationTimestamp:      Sun, 13 Dec 2026 18:50:48 +0000
+Labels:                 app=trabajador
+Annotations:            deployment.kubernetes.io/revision: 1
+Selector:               app=trabajador
+Replicas:               3 desired | 3 updated | 3 total | 3 available | 0 unavailable
+StrategyType:           RollingUpdate
+MinReadySeconds:        0
+RollingUpdateStrategy:  0 max unavailable, 1 max surge
+Pod Template:
+  Labels:  app=trabajador
+  Containers:
+   trabajador:
+    Image:      us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/trabajador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0
+    Port:       8000/TCP (http)
+    Host Port:  0/TCP (http)
+    Limits:
+      cpu:                2
+      ephemeral-storage:  1Gi
+      memory:             512Mi
+    Requests:
+      cpu:                1
+      ephemeral-storage:  256Mi
+      memory:             256Mi
+    Liveness:             http-get http://:http/healthz delay=5s timeout=3s period=10s #success=1 #failure=3
+    Readiness:            http-get http://:http/readyz delay=0s timeout=3s period=5s #success=1 #failure=2
+    Environment:
+      OMP_NUM_THREADS:  <set to the key 'OMP_NUM_THREADS' of config map 'configuracion'>  Optional: false
+    Mounts:             <none>
+  Volumes:              <none>
+  Node-Selectors:       <none>
+  Tolerations:          <none>
+Conditions:
+  Type           Status  Reason
+  ----           ------  ------
+  Available      True    MinimumReplicasAvailable
+  Progressing    True    NewReplicaSetAvailable
+OldReplicaSets:  <none>
+NewReplicaSet:   trabajador-76cb5c986d (3/3 replicas created)
+Events:
+  Type    Reason             Age    From                   Message
+  ----    ------             ----   ----                   -------
+  Normal  ScalingReplicaSet  6m45s  deployment-controller  Scaled up replica set trabajador-76cb5c986d from 0 to 3
+
+Imagen del despachador: us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/despachador:1f017e1c8b7baec58bf44b61cf5204c9a231c6b0
