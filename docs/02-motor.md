@@ -320,6 +320,144 @@ idéntica byte a byte a la secuencial con 1 y con 8 hilos, tanto para Otsu solo
 como para la cadena completa; lo comprueba `make pruebas` (cuatro pruebas nuevas en [`pruebas.sh`](../motor/tests/pruebas.sh)) y se repite en el flujo de Actions.
 
 
+## Medición común: los filtros nuevos y la cadena completa
+
+Esta es la tabla de $T(p)$, $S(p)$ y $E(p)$ que pide el enunciado: los
+cuatro filtros nuevos y la cadena completa, medidos **en una sola máquina y
+en una sola sesión**, con el método común del enunciado. Los datos crudos
+están en [`mediciones/motor.csv`](../mediciones/motor.csv), con las columnas
+`filtro,hilos,repeticion,milisegundos`.
+
+**Máquina.** Intel Core i5-1038NG7 a 2,0 GHz, con 4 núcleos físicos y 8 hilos
+lógicos (hyperthreading), L2 de 512 KiB por núcleo, L3 de 6 MiB y 16 GB de
+memoria. macOS 26.7.3, `g++-16` (Homebrew GCC 16.2.0) con
+`-std=c++17 -O2 -fopenmp`, conectada a la corriente. Es la misma máquina de
+las tablas de Sobel y de la optimización de localidad. La carga del sistema
+estuvo entre 2,8 y 3,6 durante la medición, contando el propio arnés.
+
+**Método.** Imagen de 4096x4096 de `generar`. La cadena recibe la imagen a
+color, como en el servicio; los cuatro filtros reciben esa misma imagen
+pasada a gris, porque Sobel, ecualizar y Otsu solo aceptan un canal y el
+gaussiano la recibe en gris dentro de la cadena. Para cada número de hilos,
+fijado con `OMP_NUM_THREADS`, se hacen 5 corridas: se descarta la primera y
+se reporta la mediana de las otras 4. El cronómetro rodea solo el filtro, con
+la imagen ya en memoria. En el modo `cadena` del arnés se cronometran las
+cuatro etapas seguidas (`gris → gaussiano → sobel → otsu`), incluidas las
+imágenes intermedias.
+
+En esta tabla, el speedup se calcula contra la versión paralela con un hilo,
+$S(p) = T(1)/T(p)$, como lo define el enunciado. Las tablas de Sobel y de
+localidad usan la secuencial; en esta máquina las dos difieren menos de un
+1 % (196,6 contra 197,1 ms en Sobel).
+
+$$
+S(p) = \frac{T(1)}{T(p)} \qquad E(p) = \frac{S(p)}{p}
+$$
+
+| Filtro | Hilos | $T(p)$ (ms) | $S(p)$ | $E(p)$ |
+|---|---|---|---|---|
+| Gaussiano | 1 | 211,3 | 1,00 | 1,00 |
+| Gaussiano | 2 | 112,1 | 1,89 | 0,94 |
+| Gaussiano | 4 | 62,3 | 3,39 | 0,85 |
+| Gaussiano | 8 | 55,1 | 3,83 | 0,48 |
+| Sobel | 1 | 199,2 | 1,00 | 1,00 |
+| Sobel | 2 | 102,0 | 1,95 | 0,98 |
+| Sobel | 4 | 54,6 | 3,64 | 0,91 |
+| Sobel | 8 | 54,4 | 3,66 | 0,46 |
+| Ecualizar | 1 | 29,2 | 1,00 | 1,00 |
+| Ecualizar | 2 | 16,1 | 1,81 | 0,91 |
+| Ecualizar | 4 | 8,8 | 3,33 | 0,83 |
+| Ecualizar | 8 | 8,5 | 3,46 | 0,43 |
+| Otsu | 1 | 30,1 | 1,00 | 1,00 |
+| Otsu | 2 | 16,1 | 1,88 | 0,94 |
+| Otsu | 4 | 8,5 | 3,53 | 0,88 |
+| Otsu | 8 | 8,7 | 3,47 | 0,43 |
+| **Cadena completa** | 1 | **505,3** | 1,00 | 1,00 |
+| **Cadena completa** | 2 | **268,4** | 1,88 | 0,94 |
+| **Cadena completa** | 4 | **151,7** | 3,33 | 0,83 |
+| **Cadena completa** | 8 | **152,5** | 3,31 | 0,41 |
+
+```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#9e9e9e, #1f77b4, #ff7f0e, #2ca02c, #d62728"
+---
+xychart-beta
+    title "Speedup contra número de hilos (4096x4096, i5-1038NG7)"
+    x-axis "Hilos" [1, 2, 4, 8]
+    y-axis "Speedup" 0 --> 8
+    line [1, 2, 4, 8]
+    line [1, 1.89, 3.39, 3.83]
+    line [1, 1.95, 3.64, 3.66]
+    line [1, 1.88, 3.53, 3.47]
+    line [1, 1.88, 3.33, 3.31]
+```
+
+Colores: gris, la recta ideal $S(p) = p$; azul, gaussiano; naranja, Sobel;
+verde, Otsu; rojo, la cadena completa. El eje de hilos está en escala de
+categorías: 1, 2, 4 y 8 quedan a la misma distancia.
+
+### Lectura
+
+- **La cadena escala como sus dos etapas pesadas.** Con un hilo, el gaussiano
+  y Sobel suman 410 ms de los 505 de la cadena (81 %), y Otsu, 30 ms (6 %). El
+  resto, unos 65 ms, es `gris` y el manejo de las imágenes intermedias, que no
+  se midieron por separado. Ese resto escala peor que los filtros: restando
+  las tres etapas medidas, pasa de unos 65 ms con un hilo a unos 26 ms con
+  4 (2,5 veces). Por eso la eficiencia de la cadena con 4 hilos (0,83) queda
+  por debajo de la del gaussiano (0,85) y la de Sobel (0,91).
+- **Hasta 4 hilos, el límite es casi constante.** La fracción secuencial
+  efectiva de Karp-Flatt, $e = (1/S - 1/p)/(1 - 1/p)$, da para la cadena 0,064
+  con 2 hilos y 0,067 con 4. Si el límite fuera código secuencial, seguiría
+  así con 8.
+- **Con 8 hilos no se gana nada: 151,7 ms contra 152,5.** $e$ salta a 0,20. Los
+  hilos 5 a 8 no son núcleos nuevos sino hyperthreading sobre los mismos 4, y
+  los cuatro filtros se aplanan igual entre 4 y 8 hilos. Es el mismo salto que
+  mostró el histograma al pasar los núcleos físicos del Ryzen. Medida contra
+  los 4 núcleos físicos, la cadena con 8 hilos aprovecha la máquina en un
+  83 % ($3{,}31 / 4$).
+- **El barrido secuencial de Otsu no se nota en la cadena.** Pesa
+  $6{,}8 \cdot 10^{-5}$ de Otsu (sección de Amdahl, más arriba), y Otsu es el
+  6 % de la cadena.
+
+**Qué tan estable es.** La medición completa se repitió enseguida, en la
+misma sesión. En la cadena, las medianas de las dos rondas difieren menos de
+un 1 % con 1, 2 y 4 hilos, y un 4 % con 8. En los filtros sueltos difieren
+menos de un 7 %, salvo Sobel y Otsu con 8 hilos (11 %): con 8 hilos sobre
+4 núcleos, cualquier proceso de fondo le quita un núcleo a algún hilo. La
+tabla es la primera ronda. Las cifras también coinciden con las tablas
+anteriores de esta máquina: Sobel con un hilo da 199,2 ms (196,6 en su tabla)
+y el gaussiano optimizado, 211,3 ms (219,9 en la de localidad).
+
+**Otras máquinas en este informe.** Las tablas del histograma (Ryzen 5 5600H)
+y la estimación de Amdahl para Otsu (i5-10300H) se midieron en otras
+máquinas, cada una completa en la suya. Sirven para comparar variantes dentro
+de su tabla, no tiempos absolutos con esta. Todas las cifras de la tabla
+común y de `motor.csv` salen de la máquina de arriba.
+
+### Reproducir
+
+```console
+$ cd motor
+$ make
+$ ./generar /tmp/medicion.ppm 4096 4096
+$ ./motor gris /tmp/medicion.ppm /tmp/medicion-gris.pgm
+$ echo "filtro,hilos,repeticion,milisegundos" > ../mediciones/motor.csv
+$ for filtro in gaussiano sobel ecualizar otsu cadena; do
+      imagen=/tmp/medicion-gris.pgm
+      [ "$filtro" = cadena ] && imagen=/tmp/medicion.ppm
+      for hilos in 1 2 4 8; do
+          OMP_NUM_THREADS=$hilos ./arnes "$filtro" "$imagen" 5 >> ../mediciones/motor.csv
+      done
+  done
+```
+
+El arnés imprime la mediana de cada punto por la salida de errores, y las
+filas crudas van a `motor.csv`. En macOS hace falta el `g++` de Homebrew
+(`make CXX=g++-16`), porque el compilador del sistema no trae OpenMP.
+
 ## Optimización de localidad: gaussiano separable
 
 ### Por qué el gaussiano

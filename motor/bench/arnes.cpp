@@ -32,6 +32,14 @@ Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial
     if (filtro == "ecualizar_sin_relleno") return ecualizar_paralelo_sin_relleno(entrada);
     if (filtro == "gaussiano_directo") return gaussiano_directo(entrada);
     if (filtro == "otsu") return secuencial ? otsu_secuencial(entrada) : otsu_paralelo(entrada);
+    // La cadena del lote completa, en el orden del enunciado (informe, 02-motor).
+    // Se cronometra entera: incluye las tres imágenes intermedias.
+    if (filtro == "cadena") {
+        const char* etapas[] = {"gris", "gaussiano", "sobel", "otsu"};
+        Imagen actual = entrada;
+        for (const char* etapa : etapas) actual = aplicar(etapa, actual, secuencial);
+        return actual;
+    }
     throw std::runtime_error("filtro desconocido: " + filtro);
 }
 
