@@ -70,7 +70,9 @@ gcloud container clusters create "$cluster" \
     --disk-size=50 \
     --enable-ip-alias \
     --enable-private-nodes \
-    --master-ipv4-cidr=172.16.0.0/28
+    --master-ipv4-cidr=172.16.0.0/28 \
+    --enable-master-authorized-networks \
+    --master-authorized-networks=0.0.0.0/0
 
 gcloud container clusters get-credentials "$cluster" --project="$proyecto" --location="$zona"
 
