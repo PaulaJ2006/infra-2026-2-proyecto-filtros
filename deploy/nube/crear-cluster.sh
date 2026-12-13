@@ -43,12 +43,34 @@ if [ -z "$ya_tiene" ]; then
     || { echo "ERROR: falta que un Propietario dé a ${cuenta_nodos} el rol artifactregistry.reader sobre el repositorio ${repo}. No se crea el clúster." >&2; exit 1; }
 fi
 
+
+# Los proyectos nuevos de la organización no traen la red "default", y GKE la
+# pide por defecto. Se crea en modo automático (una subred por región).
+if ! gcloud compute networks describe default --project="$proyecto" > /dev/null 2>&1; then
+    gcloud compute networks create default \
+        --project="$proyecto" \
+        --subnet-mode=auto
+fi
+
+
+# Los proyectos de la organización prohíben las IP externas en las máquinas
+# (constraints/compute.vmExternalIpAccess), así que los nodos se crean sin IP
+# externa (clúster privado). Llegan a Artifact Registry y a las APIs de Google
+# por el acceso privado a Google, que se activa en la subred.
+gcloud compute networks subnets update default \
+    --project="$proyecto" \
+    --region="$region" \
+    --enable-private-ip-google-access
+
 gcloud container clusters create "$cluster" \
     --project="$proyecto" \
     --location="$zona" \
     --machine-type="$tipo" \
     --num-nodes="$nodos" \
-    --disk-size=50
+    --disk-size=50 \
+    --enable-ip-alias \
+    --enable-private-nodes \
+    --master-ipv4-cidr=172.16.0.0/28
 
 gcloud container clusters get-credentials "$cluster" --project="$proyecto" --location="$zona"
 
