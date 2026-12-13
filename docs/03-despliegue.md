@@ -303,12 +303,48 @@ dejar solo el permiso mínimo.
 
 ### 4.2. Publicación con etiqueta inmutable
 
-<!-- PENDIENTE (Persona 3): el paso del flujo, una vez acordado el nombre del registro con la Persona 4. -->
-
 Cada imagen se publica en Artifact Registry con la etiqueta
 `${{ github.sha }}`, el hash del commit que la produjo, y nunca con
 `latest`. Así cada despliegue apunta a una imagen que no cambia, y desde un
-pod en ejecución se puede llegar al commit exacto que lo construyó.
+pod en ejecución se puede llegar al commit exacto que lo construyó. Por qué el
+repositorio tiene las etiquetas inmutables, y qué pasa si se vuelve a correr
+el flujo sobre el mismo commit, está en
+[Artifact Registry](#artifact-registry); aquí va cómo el flujo las usa.
+
+La publicación es el trabajo `publicar` de
+[`desplegar.yml`](../.github/workflows/desplegar.yml). Corre con
+`needs: probar`, así que **ninguna imagen llega al registro si el motor no
+compila sin avisos o falla una prueba**. La dirección del registro no está
+escrita en el flujo: se arma con tres variables del repositorio, que no son
+secretos porque no dan acceso a nada.
+
+| Variable | Valor |
+|---|---|
+| `GCP_PROJECT` | `infra-filtros-proyecto-2026` |
+| `GCP_REGION` | `us-central1` |
+| `AR_REPO` | `filtros` (el repositorio que crea `crear-registro.sh`) |
+
+```yaml
+env:
+  REGISTRO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}
+```
+
+Con eso las dos imágenes quedan en
+`us-central1-docker.pkg.dev/infra-filtros-proyecto-2026/filtros/trabajador:<sha>`
+y `.../filtros/despachador:<sha>`. Los pasos, en orden:
+
+| Paso | Qué hace | Por qué así |
+|---|---|---|
+| Construir las imágenes | `docker build` del trabajador y del despachador, ya con la etiqueta `$REGISTRO/<imagen>:${{ github.sha }}` | Se construye **antes** de autenticarse: si la construcción falla, la corrida termina sin haber pedido credenciales. La raíz es el contexto porque el trabajador copia `motor/` |
+| Autenticarse en Google Cloud | `google-github-actions/auth@v2` con `WIF_PROVIDER` y `GCP_SA` | Credenciales temporales por federación de identidades, ver la sección 4.1 |
+| Publicar | `gcloud auth configure-docker us-central1-docker.pkg.dev` y `docker push` de las dos imágenes | `configure-docker` deja a Docker usar las credenciales de `gcloud` solo para el dominio del registro |
+| Registrar el identificador | Escribe en el resumen de la corrida una tabla con la etiqueta y el **digest** (`sha256:...`) de cada imagen | La etiqueta dice de qué commit sale la imagen; el digest identifica el contenido exacto. Es la evidencia que pide el enunciado sobre la imagen desplegada |
+
+Después, el mismo trabajo sustituye las marcas `REGISTRO` y `ETIQUETA` de los
+manifiestos por la dirección del registro y el hash del commit (con `sed`, sobre
+una copia en `/tmp/manifiestos`, sin tocar los archivos versionados). Así el
+Deployment del trabajador y el Job del despachador siempre usan imágenes del
+mismo commit.
 
 <!-- PENDIENTE (Persona 4): aplicar los manifiestos, rollout status y evidencia. -->
 
