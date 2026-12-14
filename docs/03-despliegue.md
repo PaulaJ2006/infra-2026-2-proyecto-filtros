@@ -854,27 +854,27 @@ tienen 6 minutos de edad a las 18:23 UTC, y se borraron a las 19:10 UTC.
 
 ### 7.2. Gasto del crédito
 
-**Al cerrar el informe, el tablero de facturación todavía no mostraba el costo
-de la medición.** Se consultó el 13 de diciembre de 2026 a las 15:40 (hora de
-Colombia, 20:40 UTC), una hora y media después de borrar el clúster. El
-informe «Servicios de este mes» de la cuenta de facturación para educación
-marca **USD 0,00** del 1 al 13 de diciembre, con USD 0,00 en ahorros, y el
-crédito seguía completo:
+**La medición en la nube costó USD 0,56.** Es el costo por uso del proyecto
+`infra-filtros-proyecto-2026` en el informe de facturación de la cuenta de
+facturación para educación, agrupado por proyecto, en el mes actual y sin
+aplicar ahorros. Todo el gasto cae el 13 de diciembre, el día en que el
+clúster estuvo encendido:
 
-![Informe de facturación del 1 al 13 de diciembre de 2026, agrupado por proyecto: USD 0,00 en el periodo y USD 0,00 en ahorros](capturas/facturacion.png)
-
-Que los ahorros también estén en cero dice que el crédito todavía no ha
-cubierto ningún cargo: los costos del clúster aún no estaban registrados.
-Google Cloud tarda hasta 24 horas en mostrar los costos en sus informes.
-
-<!-- Actualizar con la cifra del tablero si aparece antes del PR final. -->
+![Informe de facturación de diciembre de 2026 agrupado por proyecto: infra-filtros-proyecto-2026 con USD 0,56 de costo por uso, todo el 13 de diciembre](capturas/facturacion.png)
 
 | Concepto | Valor |
 |---|---|
-| Gasto según el tablero, al 13 de diciembre a las 20:40 UTC | USD 0,00 (los cargos de la medición aún no aparecían) |
-| Crédito | USD 50 por integrante, sin descontar todavía |
+| Costo por uso del proyecto (diciembre de 2026) | **USD 0,56** |
+| Fecha del gasto | 13 de diciembre de 2026 |
+| Consultado | 13 de diciembre de 2026, 21:22 (hora de Colombia) |
+| Crédito disponible | USD 50 por integrante; la medición usó un 1,1 % del de uno |
 | Tiempo encendido del clúster | ~53 min, de las 18:17 a las 19:10 UTC (3 nodos `e2-standard-4`) |
 | Recursos que quedaron cobrando | Ninguno: 0 clústeres, 0 máquinas y 0 discos (ver 7.1) |
+
+El costo tardó en aparecer. A las 15:40, una hora y media después de borrar
+el clúster, el mismo informe marcaba USD 0,00. Google Cloud tarda varias horas
+en registrar los costos, así que la cifra se tomó en la noche, cuando ya
+estaba registrada.
 
 El gasto se mantuvo bajo porque el clúster se creó justo antes de medir y se
 borró en cuanto terminó la segunda corrida, con el disco del PVC incluido.
