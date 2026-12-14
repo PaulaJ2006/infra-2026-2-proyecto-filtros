@@ -247,6 +247,154 @@ otra. Esta se tomó cuando la carga del sistema bajó de 1,5.
   el uso de la máquina: frente a los 4 núcleos físicos el speedup de 4,23 es
   algo más que lineal.
 
+## Gaussiano separable
+
+### Qué calcula
+
+El desenfoque gaussiano pesa la vecindad con una campana en vez de promediarla
+plana. Se usa el núcleo binomial de 5 posiciones
+
+$$
+k = \frac{1}{16}\,[\,1\ \ 4\ \ 6\ \ 4\ \ 1\,]
+$$
+
+La máscara de 5x5 es el producto exterior de `k` consigo mismo, $K(i,j) = k_i\,k_j$,
+y por eso se puede calcular en dos pasadas de una dimensión. Primero en
+horizontal, guardando el resultado intermedio `T` en `double`, y después en
+vertical:
+
+$$
+T(x,y) = \sum_{i=-2}^{2} k_i\, I(x+i,\,y)
+\qquad
+O(x,y) = \operatorname{redondeo}\!\left(\sum_{j=-2}^{2} k_j\, T(x,\,y+j)\right)
+$$
+
+La forma directa hace $\sum_j\sum_i k_j\,k_i\,I(x+i,\,y+j)$ en una sola pasada.
+Las dos son la misma suma con los términos agrupados distinto: sacando
+$k_j$ como factor común de la suma interna queda exactamente $T$. El patrón es
+un **stencil** (cada salida lee una vecindad), ahora en dos pasadas.
+
+### Bordes y redondeo
+
+Los bordes siguen la convención del enunciado: repetición del píxel más
+cercano, es decir, `x` y `y` recortados a $[0, W-1]$ y $[0, H-1]$ con
+`recortar`. En la forma directa se recortan las dos coordenadas por separado,
+y en la separable cada pasada recorta la suya. Como recortar `x` no depende de
+`y` ni al revés, las dos formas leen los mismos píxeles en los bordes.
+
+El redondeo es solo al final (al entero más cercano, empates hacia arriba, y
+saturado a $[0, 255]$). `T` se mantiene en `double` y no se redondea entre
+pasadas.
+
+### Por qué directo y separable dan la misma salida
+
+Los pesos $k_i$ son múltiplos de $1/16$ y los productos $k_j\,k_i$ son
+múltiplos de $1/256$: todos se representan **exactos** en `double`. Multiplicar
+y sumar enteros de 0 a 255 con esos pesos no introduce ningún error de
+redondeo, así que `T` es exacto y la suma final de las dos formas da el mismo
+valor antes de redondear. Por eso `comparar` puede exigir igualdad byte a byte
+entre separable y directa, y no «parecido».
+
+### Cómo se prueba
+
+- **Contra una referencia en Python.**
+  [`referencia_gaussiano.py`](../motor/tests/referencia_gaussiano.py) calcula
+  la salida esperada con enteros exactos: pesos $[1,4,6,4,1]$, que suman 16(256 en 2D) y el redondeo $\lfloor (2\cdot num + 256) / 512 \rfloor$,
+  sin compartir código con el motor. Su salida es
+  [`gaussiano.pgm`](../motor/tests/datos/gaussiano.pgm), y `pruebas.sh` la
+  compara byte a byte con la del ejecutable sobre la imagen de prueba.
+- **Separable contra directa, y paralelo contra secuencial.**
+  [`tests/gaussiano.cpp`](../motor/tests/gaussiano.cpp) (`make pruebas` lo
+  corre como `./gaussianos`) usa imágenes pseudoaleatorias de tamaños chicos y
+  raros a propósito (1x1, 2x3, 5x5, 37x29 y 64x64), con 1 y con 3 canales, para
+  que los bordes pesen mucho. Comprueba que la separable es idéntica a
+  `gaussiano_directo` y que la paralela es idéntica a la secuencial con 1, 2 y
+  8 hilos (`omp_set_num_threads`). Comprueba además que una imagen de un solo
+  valor queda igual.
+- **A través del ejecutable.** `pruebas.sh` corre `./motor gaussiano` sobre
+  una imagen más grande, en secuencial y con 1 y 8 hilos
+  (`OMP_NUM_THREADS`), y compara cada salida con la secuencial usando
+  `comparar`.
+
+### Paralelización: reparto por filas
+
+Se reparten las **filas**, no las columnas. La imagen se guarda por filas, así
+que un bloque de filas consecutivas es un bloque contiguo en memoria: cada
+hilo lee y escribe líneas de caché de 64 B completas y nunca toca las filas de
+otro. Repartir por columnas obligaría a saltar de fila en fila en cada paso.
+
+La planificación es estática: cada fila cuesta lo mismo (no hay trabajo que
+dependa de los datos), así que repartir bloques iguales desde el principio
+equilibra la carga sin pagar el costo de pedir trabajo en tiempo de ejecución
+que tendría `schedule(dynamic)`.
+
+Una precisión sobre el código. Después de la optimización de localidad
+(sección siguiente), `gaussiano_fusionado` no usa `parallel for`: abre una
+región `#pragma omp parallel` y cada hilo calcula su bloque de filas,
+`[alto·id/hilos, alto·(id+1)/hilos)`. Es el mismo tipo de reparto que
+`schedule(static)` (bloques contiguos casi iguales), pero escrito a mano
+porque cada hilo necesita conocer dónde empieza su bloque para llenar el
+anillo de cinco filas de `T` que mantiene en privado. El costo es que cada hilo
+recalcula las 4 filas de `T` del borde de su bloque, un $4/\text{filas del bloque}$
+de trabajo extra, menos del 1 % con 4096 filas y 8 hilos.
+
+### Directa contra separable, con un hilo
+
+El enunciado pide comparar las dos formas con un solo hilo antes de hablar de
+hilos: la forma directa cuesta 25 productos por píxel y componente, la
+separable 10 (5 por pasada). Se midieron con el mismo arnés (`arnes`), sobre la
+imagen de 4096x4096 pasada a gris, con 11 corridas por punto y la mediana de
+las 10 últimas, con `OMP_NUM_THREADS=1` y `--secuencial`. Se hicieron tres
+rondas alternando las dos formas, para que la carga de fondo les tocara por
+igual. Datos crudos en
+[`mediciones/gaussiano-directo-separable.csv`](../mediciones/gaussiano-directo-separable.csv).
+
+| Forma | Ronda 1 (ms) | Ronda 2 (ms) | Ronda 3 (ms) | Mediana de las rondas (ms) |
+|---|---|---|---|---|
+| Directa 5x5 | 445,5 | 443,0 | 446,0 | **445,5** |
+| Separable | 138,0 | 135,5 | 139,0 | **138,0** |
+
+La separable es unas **3,2 veces más rápida** con un solo hilo
+(445,5 / 138,0). Las tres rondas de cada forma quedan a menos de un 3 % entre
+sí.
+
+La relación de productos (25 contra 10) predice 2,5 veces, y se midió más. Lo
+más probable es que haya dos causas más, que no se aislaron con un perfilador:
+la forma directa hace en cada paso dos multiplicaciones y no una
+(`K[j]·K[i]·pixel`) y recorta la columna en cada uno de los 25
+accesos, y la separable que se mide es la versión **ya fusionada** (la que
+usa el motor), que además evita escribir y leer una imagen intermedia
+completa. Así que esta cifra mezcla la mejora algorítmica con la de localidad:
+se mide qué gana el motor actual frente a la forma directa, no la separable
+de dos pasadas por sí sola.
+
+**Máquina de esta comparación.** Intel Core i5-1235U (10 núcleos físicos y 12
+hilos lógicos), Windows, `g++ 16.2.0` (MSYS2) con
+`-std=c++17 -O2 -Wall -Wextra -fopenmp`, conectada a la corriente y con el
+navegador cerrado. Es otra máquina que la de las tablas de Sobel y de
+localidad (i5-1038NG7, macOS): sirve para comparar las dos formas entre sí, no
+para comparar tiempos absolutos con aquellas tablas.
+
+La tabla de T(p), S(p) y E(p) del gaussiano para 1, 2, 4 y 8 hilos está en la
+[medición común](#medición-común-los-filtros-nuevos-y-la-cadena-completa), y su
+escalado antes y después de la optimización, en
+[Optimización de localidad](#optimización-de-localidad-gaussiano-separable).
+
+### Reproducir
+
+```console
+$ cd motor
+$ make
+$ ./generar /tmp/medicion.ppm 4096 4096
+$ ./motor gris /tmp/medicion.ppm /tmp/medicion-gris.pgm
+$ echo "filtro,hilos,repeticion,milisegundos" > ../mediciones/gaussiano-directo-separable.csv
+$ for ronda in 1 2 3; do
+      for f in gaussiano_directo gaussiano; do
+          OMP_NUM_THREADS=1 ./arnes $f /tmp/medicion-gris.pgm 11 --secuencial >> ../mediciones/gaussiano-directo-separable.csv
+      done
+  done
+```
+
 ## Otsu y la cadena del lote
 
 ### Qué calcula
@@ -319,6 +467,144 @@ El servicio aplica siempre `gris → gaussiano → sobel → otsu`. La salida pa
 idéntica byte a byte a la secuencial con 1 y con 8 hilos, tanto para Otsu solo
 como para la cadena completa; lo comprueba `make pruebas` (cuatro pruebas nuevas en [`pruebas.sh`](../motor/tests/pruebas.sh)) y se repite en el flujo de Actions.
 
+
+## Medición común: los filtros nuevos y la cadena completa
+
+Esta es la tabla de $T(p)$, $S(p)$ y $E(p)$ que pide el enunciado: los
+cuatro filtros nuevos y la cadena completa, medidos **en una sola máquina y
+en una sola sesión**, con el método común del enunciado. Los datos crudos
+están en [`mediciones/motor.csv`](../mediciones/motor.csv), con las columnas
+`filtro,hilos,repeticion,milisegundos`.
+
+**Máquina.** Intel Core i5-1038NG7 a 2,0 GHz, con 4 núcleos físicos y 8 hilos
+lógicos (hyperthreading), L2 de 512 KiB por núcleo, L3 de 6 MiB y 16 GB de
+memoria. macOS 26.7.3, `g++-16` (Homebrew GCC 16.2.0) con
+`-std=c++17 -O2 -fopenmp`, conectada a la corriente. Es la misma máquina de
+las tablas de Sobel y de la optimización de localidad. La carga del sistema
+estuvo entre 2,8 y 3,6 durante la medición, contando el propio arnés.
+
+**Método.** Imagen de 4096x4096 de `generar`. La cadena recibe la imagen a
+color, como en el servicio; los cuatro filtros reciben esa misma imagen
+pasada a gris, porque Sobel, ecualizar y Otsu solo aceptan un canal y el
+gaussiano la recibe en gris dentro de la cadena. Para cada número de hilos,
+fijado con `OMP_NUM_THREADS`, se hacen 5 corridas: se descarta la primera y
+se reporta la mediana de las otras 4. El cronómetro rodea solo el filtro, con
+la imagen ya en memoria. En el modo `cadena` del arnés se cronometran las
+cuatro etapas seguidas (`gris → gaussiano → sobel → otsu`), incluidas las
+imágenes intermedias.
+
+En esta tabla, el speedup se calcula contra la versión paralela con un hilo,
+$S(p) = T(1)/T(p)$, como lo define el enunciado. Las tablas de Sobel y de
+localidad usan la secuencial; en esta máquina las dos difieren menos de un
+1 % (196,6 contra 197,1 ms en Sobel).
+
+$$
+S(p) = \frac{T(1)}{T(p)} \qquad E(p) = \frac{S(p)}{p}
+$$
+
+| Filtro | Hilos | $T(p)$ (ms) | $S(p)$ | $E(p)$ |
+|---|---|---|---|---|
+| Gaussiano | 1 | 211,3 | 1,00 | 1,00 |
+| Gaussiano | 2 | 112,1 | 1,89 | 0,94 |
+| Gaussiano | 4 | 62,3 | 3,39 | 0,85 |
+| Gaussiano | 8 | 55,1 | 3,83 | 0,48 |
+| Sobel | 1 | 199,2 | 1,00 | 1,00 |
+| Sobel | 2 | 102,0 | 1,95 | 0,98 |
+| Sobel | 4 | 54,6 | 3,64 | 0,91 |
+| Sobel | 8 | 54,4 | 3,66 | 0,46 |
+| Ecualizar | 1 | 29,2 | 1,00 | 1,00 |
+| Ecualizar | 2 | 16,1 | 1,81 | 0,91 |
+| Ecualizar | 4 | 8,8 | 3,33 | 0,83 |
+| Ecualizar | 8 | 8,5 | 3,46 | 0,43 |
+| Otsu | 1 | 30,1 | 1,00 | 1,00 |
+| Otsu | 2 | 16,1 | 1,88 | 0,94 |
+| Otsu | 4 | 8,5 | 3,53 | 0,88 |
+| Otsu | 8 | 8,7 | 3,47 | 0,43 |
+| **Cadena completa** | 1 | **505,3** | 1,00 | 1,00 |
+| **Cadena completa** | 2 | **268,4** | 1,88 | 0,94 |
+| **Cadena completa** | 4 | **151,7** | 3,33 | 0,83 |
+| **Cadena completa** | 8 | **152,5** | 3,31 | 0,41 |
+
+```mermaid
+---
+config:
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#9e9e9e, #1f77b4, #ff7f0e, #2ca02c, #d62728"
+---
+xychart-beta
+    title "Speedup contra número de hilos (4096x4096, i5-1038NG7)"
+    x-axis "Hilos" [1, 2, 4, 8]
+    y-axis "Speedup" 0 --> 8
+    line [1, 2, 4, 8]
+    line [1, 1.89, 3.39, 3.83]
+    line [1, 1.95, 3.64, 3.66]
+    line [1, 1.88, 3.53, 3.47]
+    line [1, 1.88, 3.33, 3.31]
+```
+
+Colores: gris, la recta ideal $S(p) = p$; azul, gaussiano; naranja, Sobel;
+verde, Otsu; rojo, la cadena completa. El eje de hilos está en escala de
+categorías: 1, 2, 4 y 8 quedan a la misma distancia.
+
+### Lectura
+
+- **La cadena escala como sus dos etapas pesadas.** Con un hilo, el gaussiano
+  y Sobel suman 410 ms de los 505 de la cadena (81 %), y Otsu, 30 ms (6 %). El
+  resto, unos 65 ms, es `gris` y el manejo de las imágenes intermedias, que no
+  se midieron por separado. Ese resto escala peor que los filtros: restando
+  las tres etapas medidas, pasa de unos 65 ms con un hilo a unos 26 ms con
+  4 (2,5 veces). Por eso la eficiencia de la cadena con 4 hilos (0,83) queda
+  por debajo de la del gaussiano (0,85) y la de Sobel (0,91).
+- **Hasta 4 hilos, el límite es casi constante.** La fracción secuencial
+  efectiva de Karp-Flatt, $e = (1/S - 1/p)/(1 - 1/p)$, da para la cadena 0,064
+  con 2 hilos y 0,067 con 4. Si el límite fuera código secuencial, seguiría
+  así con 8.
+- **Con 8 hilos no se gana nada: 151,7 ms contra 152,5.** $e$ salta a 0,20. Los
+  hilos 5 a 8 no son núcleos nuevos sino hyperthreading sobre los mismos 4, y
+  los cuatro filtros se aplanan igual entre 4 y 8 hilos. Es el mismo salto que
+  mostró el histograma al pasar los núcleos físicos del Ryzen. Medida contra
+  los 4 núcleos físicos, la cadena con 8 hilos aprovecha la máquina en un
+  83 % ($3{,}31 / 4$).
+- **El barrido secuencial de Otsu no se nota en la cadena.** Pesa
+  $6{,}8 \cdot 10^{-5}$ de Otsu (sección de Amdahl, más arriba), y Otsu es el
+  6 % de la cadena.
+
+**Qué tan estable es.** La medición completa se repitió enseguida, en la
+misma sesión. En la cadena, las medianas de las dos rondas difieren menos de
+un 1 % con 1, 2 y 4 hilos, y un 4 % con 8. En los filtros sueltos difieren
+menos de un 7 %, salvo Sobel y Otsu con 8 hilos (11 %): con 8 hilos sobre
+4 núcleos, cualquier proceso de fondo le quita un núcleo a algún hilo. La
+tabla es la primera ronda. Las cifras también coinciden con las tablas
+anteriores de esta máquina: Sobel con un hilo da 199,2 ms (196,6 en su tabla)
+y el gaussiano optimizado, 211,3 ms (219,9 en la de localidad).
+
+**Otras máquinas en este informe.** Las tablas del histograma (Ryzen 5 5600H)
+y la estimación de Amdahl para Otsu (i5-10300H) se midieron en otras
+máquinas, cada una completa en la suya. Sirven para comparar variantes dentro
+de su tabla, no tiempos absolutos con esta. Todas las cifras de la tabla
+común y de `motor.csv` salen de la máquina de arriba.
+
+### Reproducir
+
+```console
+$ cd motor
+$ make
+$ ./generar /tmp/medicion.ppm 4096 4096
+$ ./motor gris /tmp/medicion.ppm /tmp/medicion-gris.pgm
+$ echo "filtro,hilos,repeticion,milisegundos" > ../mediciones/motor.csv
+$ for filtro in gaussiano sobel ecualizar otsu cadena; do
+      imagen=/tmp/medicion-gris.pgm
+      [ "$filtro" = cadena ] && imagen=/tmp/medicion.ppm
+      for hilos in 1 2 4 8; do
+          OMP_NUM_THREADS=$hilos ./arnes "$filtro" "$imagen" 5 >> ../mediciones/motor.csv
+      done
+  done
+```
+
+El arnés imprime la mediana de cada punto por la salida de errores, y las
+filas crudas van a `motor.csv`. En macOS hace falta el `g++` de Homebrew
+(`make CXX=g++-16`), porque el compilador del sistema no trae OpenMP.
 
 ## Optimización de localidad: gaussiano separable
 

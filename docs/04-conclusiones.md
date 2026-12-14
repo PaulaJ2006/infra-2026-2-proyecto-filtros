@@ -51,16 +51,39 @@ tardado el periodo de gracia entero (30 s) en terminar, muerto con SIGKILL. La
 prueba del contenedor lo comprueba en cada corrida, y es la que atrapa esto: la
 compilación y las pruebas del motor no lo ven.
 
+**7. Triplicar las réplicas en GKE no triplicó el throughput.** Con el mismo
+lote de 64 imágenes de 1024x1024 y 2 hilos por trabajador, el despachador
+(`CONCURRENCIA=8`) procesó 9,92 imágenes/s con 1 réplica y 16,43 con 3: un
+factor de 1,66 con el triple de réplicas, es decir, una eficiencia de 0,55 por
+réplica. Lo que sí cambió es el tiempo medio del motor por imagen, de 448 ms a
+162 ms. Es coherente con que las 8 peticiones simultáneas se disputen los
+núcleos de un solo pod, pero no se midió la carga de cada pod, así que es una
+hipótesis. Tampoco hay una causa medida para el resto de la distancia al ideal. Es una sola corrida por
+escenario, sin repeticiones, así que 1,66 es una cifra de orden de magnitud y
+no un valor con margen conocido. Los datos crudos están en
+[`mediciones/nube/`](../mediciones/nube/medicion-1-replicas.txt).
+
+**8. En la cadena completa el escalado se detiene en los núcleos físicos, y lo
+dominan dos filtros.** En el Mac (4 núcleos físicos, 8 hilos lógicos) la
+cadena `gris → gaussiano → sobel → otsu` pasa de 505,3 ms con 1 hilo a 151,7
+con 4: speedup 3,33 y eficiencia 0,83. Con 8 hilos tarda 152,5 ms, sin mejora,
+y la eficiencia cae a 0,41. Los cuatro filtros se comportan igual (de 3,3 a
+3,8 de speedup en 4 y en 8 hilos), lo mismo que ya se vio en la conclusión 2
+con otra máquina: pasar de los núcleos físicos no acelera. El gaussiano y
+Sobel tardan unos 200 ms con un hilo cada uno y ecualizar y Otsu unos 30, así
+que los dos primeros son cerca del 80 % del trabajo de la cadena y son donde
+más se gana con más hilos. Los datos están en
+[`mediciones/motor.csv`](../mediciones/motor.csv) y la tabla en
+[el análisis del motor](./02-motor.md). Ojo: esta medición y la del
+histograma (conclusiones 1 y 2) vienen de máquinas distintas (Mac i5 y Ryzen
+5 5600H); no se comparan sus tiempos entre sí.
+
 ## Lo que falta para cerrar el informe
 
-<!-- PENDIENTE: curvas de speedup de los cuatro filtros con la línea ideal (`mediciones/motor.csv` y su gráfica), cuando estén fusionados gaussiano, Sobel y Otsu. -->
+<!-- PENDIENTE: throughput local con 1 y 4 trabajadores (Persona 1). Con él se completa la tabla de los cuatro escenarios y la comparación entre más hilos por trabajador y más réplicas. Los dos escenarios de GKE ya están en la conclusión 7. -->
 
-<!-- PENDIENTE: throughput de los cuatro escenarios (local con 1 y 4 trabajadores, GKE con 1 y 3 réplicas) y la comparación entre más hilos por trabajador y más réplicas. -->
-
-<!-- PENDIENTE: confirmar con el despachador real que el reparto entre réplicas del Service es parejo (ver el punto 2 de «Tres puntos a vigilar» en 03-despliegue.md). -->
+<!-- PENDIENTE: el reparto entre réplicas no está verificado. La evidencia guardada no incluye los registros de cada pod, así que no se sabe si la eficiencia de 0,55 de la conclusión 7 viene de un reparto desigual del Service (punto 2 de «Tres puntos a vigilar» en 03-despliegue.md) o de otra causa. El clúster ya está apagado. -->
 
 <!-- PENDIENTE: costo del crédito y evidencia del apagado del clúster (Persona 3). -->
 
 <!-- PENDIENTE: calidad de código con SonarQube (Persona 1). -->
-
-<!-- PENDIENTE: primera corrida en verde de `probar` en GitHub Actions y salida de `kubectl get job,pvc` en el clúster. -->
