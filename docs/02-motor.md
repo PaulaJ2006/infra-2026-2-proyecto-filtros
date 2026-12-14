@@ -247,6 +247,154 @@ otra. Esta se tomó cuando la carga del sistema bajó de 1,5.
   el uso de la máquina: frente a los 4 núcleos físicos el speedup de 4,23 es
   algo más que lineal.
 
+## Gaussiano separable
+
+### Qué calcula
+
+El desenfoque gaussiano pesa la vecindad con una campana en vez de promediarla
+plana. Se usa el núcleo binomial de 5 posiciones
+
+$$
+k = \frac{1}{16}\,[\,1\ \ 4\ \ 6\ \ 4\ \ 1\,]
+$$
+
+La máscara de 5x5 es el producto exterior de `k` consigo mismo, $K(i,j) = k_i\,k_j$,
+y por eso se puede calcular en dos pasadas de una dimensión. Primero en
+horizontal, guardando el resultado intermedio `T` en `double`, y después en
+vertical:
+
+$$
+T(x,y) = \sum_{i=-2}^{2} k_i\, I(x+i,\,y)
+\qquad
+O(x,y) = \operatorname{redondeo}\!\left(\sum_{j=-2}^{2} k_j\, T(x,\,y+j)\right)
+$$
+
+La forma directa hace $\sum_j\sum_i k_j\,k_i\,I(x+i,\,y+j)$ en una sola pasada.
+Las dos son la misma suma con los términos agrupados distinto: sacando
+$k_j$ como factor común de la suma interna queda exactamente $T$. El patrón es
+un **stencil** (cada salida lee una vecindad), ahora en dos pasadas.
+
+### Bordes y redondeo
+
+Los bordes siguen la convención del enunciado: repetición del píxel más
+cercano, es decir, `x` y `y` recortados a $[0, W-1]$ y $[0, H-1]$ con
+`recortar`. En la forma directa se recortan las dos coordenadas por separado,
+y en la separable cada pasada recorta la suya. Como recortar `x` no depende de
+`y` ni al revés, las dos formas leen los mismos píxeles en los bordes.
+
+El redondeo es solo al final (al entero más cercano, empates hacia arriba, y
+saturado a $[0, 255]$). `T` se mantiene en `double` y no se redondea entre
+pasadas.
+
+### Por qué directo y separable dan la misma salida
+
+Los pesos $k_i$ son múltiplos de $1/16$ y los productos $k_j\,k_i$ son
+múltiplos de $1/256$: todos se representan **exactos** en `double`. Multiplicar
+y sumar enteros de 0 a 255 con esos pesos no introduce ningún error de
+redondeo, así que `T` es exacto y la suma final de las dos formas da el mismo
+valor antes de redondear. Por eso `comparar` puede exigir igualdad byte a byte
+entre separable y directa, y no «parecido».
+
+### Cómo se prueba
+
+- **Contra una referencia en Python.**
+  [`referencia_gaussiano.py`](../motor/tests/referencia_gaussiano.py) calcula
+  la salida esperada con enteros exactos: pesos $[1,4,6,4,1]$, que suman 16(256 en 2D) y el redondeo $\lfloor (2\cdot num + 256) / 512 \rfloor$,
+  sin compartir código con el motor. Su salida es
+  [`gaussiano.pgm`](../motor/tests/datos/gaussiano.pgm), y `pruebas.sh` la
+  compara byte a byte con la del ejecutable sobre la imagen de prueba.
+- **Separable contra directa, y paralelo contra secuencial.**
+  [`tests/gaussiano.cpp`](../motor/tests/gaussiano.cpp) (`make pruebas` lo
+  corre como `./gaussianos`) usa imágenes pseudoaleatorias de tamaños chicos y
+  raros a propósito (1x1, 2x3, 5x5, 37x29 y 64x64), con 1 y con 3 canales, para
+  que los bordes pesen mucho. Comprueba que la separable es idéntica a
+  `gaussiano_directo` y que la paralela es idéntica a la secuencial con 1, 2 y
+  8 hilos (`omp_set_num_threads`). Comprueba además que una imagen de un solo
+  valor queda igual.
+- **A través del ejecutable.** `pruebas.sh` corre `./motor gaussiano` sobre
+  una imagen más grande, en secuencial y con 1 y 8 hilos
+  (`OMP_NUM_THREADS`), y compara cada salida con la secuencial usando
+  `comparar`.
+
+### Paralelización: reparto por filas
+
+Se reparten las **filas**, no las columnas. La imagen se guarda por filas, así
+que un bloque de filas consecutivas es un bloque contiguo en memoria: cada
+hilo lee y escribe líneas de caché de 64 B completas y nunca toca las filas de
+otro. Repartir por columnas obligaría a saltar de fila en fila en cada paso.
+
+La planificación es estática: cada fila cuesta lo mismo (no hay trabajo que
+dependa de los datos), así que repartir bloques iguales desde el principio
+equilibra la carga sin pagar el costo de pedir trabajo en tiempo de ejecución
+que tendría `schedule(dynamic)`.
+
+Una precisión sobre el código. Después de la optimización de localidad
+(sección siguiente), `gaussiano_fusionado` no usa `parallel for`: abre una
+región `#pragma omp parallel` y cada hilo calcula su bloque de filas,
+`[alto·id/hilos, alto·(id+1)/hilos)`. Es el mismo tipo de reparto que
+`schedule(static)` (bloques contiguos casi iguales), pero escrito a mano
+porque cada hilo necesita conocer dónde empieza su bloque para llenar el
+anillo de cinco filas de `T` que mantiene en privado. El costo es que cada hilo
+recalcula las 4 filas de `T` del borde de su bloque, un $4/\text{filas del bloque}$
+de trabajo extra, menos del 1 % con 4096 filas y 8 hilos.
+
+### Directa contra separable, con un hilo
+
+El enunciado pide comparar las dos formas con un solo hilo antes de hablar de
+hilos: la forma directa cuesta 25 productos por píxel y componente, la
+separable 10 (5 por pasada). Se midieron con el mismo arnés (`arnes`), sobre la
+imagen de 4096x4096 pasada a gris, con 11 corridas por punto y la mediana de
+las 10 últimas, con `OMP_NUM_THREADS=1` y `--secuencial`. Se hicieron tres
+rondas alternando las dos formas, para que la carga de fondo les tocara por
+igual. Datos crudos en
+[`mediciones/gaussiano-directo-separable.csv`](../mediciones/gaussiano-directo-separable.csv).
+
+| Forma | Ronda 1 (ms) | Ronda 2 (ms) | Ronda 3 (ms) | Mediana de las rondas (ms) |
+|---|---|---|---|---|
+| Directa 5x5 | 445,5 | 443,0 | 446,0 | **445,5** |
+| Separable | 138,0 | 135,5 | 139,0 | **138,0** |
+
+La separable es unas **3,2 veces más rápida** con un solo hilo
+(445,5 / 138,0). Las tres rondas de cada forma quedan a menos de un 3 % entre
+sí.
+
+La relación de productos (25 contra 10) predice 2,5 veces, y se midió más. Lo
+más probable es que haya dos causas más, que no se aislaron con un perfilador:
+la forma directa hace en cada paso dos multiplicaciones y no una
+(`K[j]·K[i]·pixel`) y recorta la columna en cada uno de los 25
+accesos, y la separable que se mide es la versión **ya fusionada** (la que
+usa el motor), que además evita escribir y leer una imagen intermedia
+completa. Así que esta cifra mezcla la mejora algorítmica con la de localidad:
+se mide qué gana el motor actual frente a la forma directa, no la separable
+de dos pasadas por sí sola.
+
+**Máquina de esta comparación.** Intel Core i5-1235U (10 núcleos físicos y 12
+hilos lógicos), Windows, `g++ 16.2.0` (MSYS2) con
+`-std=c++17 -O2 -Wall -Wextra -fopenmp`, conectada a la corriente y con el
+navegador cerrado. Es otra máquina que la de las tablas de Sobel y de
+localidad (i5-1038NG7, macOS): sirve para comparar las dos formas entre sí, no
+para comparar tiempos absolutos con aquellas tablas.
+
+La tabla de T(p), S(p) y E(p) del gaussiano para 1, 2, 4 y 8 hilos está en la
+[medición común](#medición-común-los-filtros-nuevos-y-la-cadena-completa), y su
+escalado antes y después de la optimización, en
+[Optimización de localidad](#optimización-de-localidad-gaussiano-separable).
+
+### Reproducir
+
+```console
+$ cd motor
+$ make
+$ ./generar /tmp/medicion.ppm 4096 4096
+$ ./motor gris /tmp/medicion.ppm /tmp/medicion-gris.pgm
+$ echo "filtro,hilos,repeticion,milisegundos" > ../mediciones/gaussiano-directo-separable.csv
+$ for ronda in 1 2 3; do
+      for f in gaussiano_directo gaussiano; do
+          OMP_NUM_THREADS=1 ./arnes $f /tmp/medicion-gris.pgm 11 --secuencial >> ../mediciones/gaussiano-directo-separable.csv
+      done
+  done
+```
+
 ## Otsu y la cadena del lote
 
 ### Qué calcula
