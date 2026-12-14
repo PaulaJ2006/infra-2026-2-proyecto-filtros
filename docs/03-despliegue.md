@@ -124,7 +124,7 @@ mide el despachador, sin incluir la generación del lote. Datos crudos en
  
 | Trabajadores | Las 5 corridas (s) | Mediana (s) | Imágenes/s |
 |---|---|---|---|
-| 1 | 4,80 · 5,09 · 5,45 · 5,61 · 5,71 | 5,45 | **11,75** |
+| 1 | 4,80 · 5,09 · 5,45 · 5,61 · 5,71 | 5,45 | **11,74** |
 | 4 | 0,98 · 1,06 · 1,08 · 1,26 · 1,41 | 1,08 | **59,01** |
  
 Con 4 trabajadores el throughput es 5,02 veces el de 1, es decir, una
@@ -224,8 +224,7 @@ $ bash deploy/nube/crear-cluster.sh infra-filtros-proyecto-2026 filtros-gke us-c
 | Cuota | Sobra | Antes de crearlo se revisó: `CPUS` 200, `E2_CPUS` 24 y `CPUS_ALL_REGIONS` 24, con 0 en uso. Los 3 nodos necesitan 12. |
 | Disco de cada nodo | 50 GB | Lo suficiente para las imágenes. El valor por defecto es de 100 GB. |
 
-**Lo que hubo que resolver.** La creación falló tres veces antes de funcionar, y
-cada causa venía de la organización y no del código:
+**Lo que hubo que resolver.** Hubo 4 obstáculos y todos venían de la organización y no del código:
 
 1. **El proyecto no tenía la red `default`.** GKE la pide por defecto, y el
    error fue `Project has no network named "default"`. Se creó con
@@ -303,7 +302,7 @@ holgado porque, con los hilos de OpenMP al límite de CPU, responder tarda más.
  
 **Service.** Un `ClusterIP` llamado `trabajador` en el puerto 8000. El
 despachador siempre pide a `http://trabajador:8000` y Kubernetes escoge una
-réplica lista; es el único reparto de carga del proyecto. Solo es alcanzable
+réplica lista; es el único reparto de carga del proyecto en el clúster. Solo es alcanzable
 desde dentro del clúster, que es lo que hace falta. Es el mismo nombre que en
 Compose, así que el despachador no cambia entre los dos entornos.
  
@@ -354,10 +353,7 @@ de Kubernetes, y con ellos el PVC, antes de borrar el clúster.
 
 **Qué se comprobó y qué no.** Los dos YAML son válidos, y la orden exacta de
 `medir.sh` (`kubectl set env --local ... TRABAJADORES=1 ENTORNO=gke`) produce
-el Job con esos valores. **No se aplicaron a un clúster**: el esquema contra
-Kubernetes real y el arranque del pod quedan sin comprobar.
-
-<!-- PENDIENTE (Persona 2): salida de `kubectl get job,pvc` y `kubectl describe job despachador` cuando exista el clúster. -->
+el Job con esos valores. **Qué se comprobó:** Los dos manifiestos se aplicaron en el clúster GKE y el Job corrió completo, con el PVC Bound de 2 Gi. La evidencia está en [job-pvc-pods.txt](../mediciones/nube/job-pvc-pods.txt) y [describe-job.txt](../mediciones/nube/describe-job.txt). Ojo con una cosa: en la medición de 3 réplicas, medir.sh falló con error: no objects passed to apply. kubectl set env --local no imprimió nada porque el manifiesto ya traía TRABAJADORES=3, y esa corrida se lanzó a mano.
 
 **Tres puntos a vigilar**
 
@@ -366,13 +362,7 @@ Kubernetes real y el arranque del pod quedan sin comprobar.
    `kubectl apply -f deploy/nube/` en cada push, el segundo fallará con
    `field is immutable`. Hay que borrar el Job antes de aplicar, o dejarlo fuera
    de ese `apply`.
-2. **El Service reparte por conexión, no por petición.** Un Service de tipo
-   ClusterIP balancea cuando se abre una conexión TCP. El trabajador mantiene
-   la conexión abierta entre peticiones (HTTP/1.1), así que si el despachador
-   reutiliza pocas conexiones, casi todo el lote puede caer en una sola
-   réplica y la medición con 3 réplicas no mostraría el escalado. Con
-   `CONCURRENCIA=8`, el despachador abre hasta ocho conexiones y se reparten
-   al azar entre los pods; si usa una sola sesión reutilizada, no.
+2. **El Service reparte por conexión, no por petición.** Un Service ClusterIP balancea cuando se abre una conexión TCP, y el trabajador acepta conexiones persistentes (HTTP/1.1). Aquí no hay problema: el despachador usa urllib.request.urlopen, que envía Connection: close y abre una conexión nueva por imagen, así que cada petición se reparte por separado. Si algún día se cambiara a una sesión con conexiones reutilizadas, cada hilo quedaría pegado a un pod y las 3 réplicas no se aprovecharían.
 3. **La imagen lleva dos marcas**, `REGISTRO` y `ETIQUETA`, que el flujo de
    despliegue sustituye por el registro de Artifact Registry y el hash del
    commit:
@@ -426,17 +416,12 @@ El trabajador instala su propio manejador, y esta prueba es la que lo vigila.
 
 Dos decisiones de diseño:
 
-- **Se salta la construcción de imágenes si faltan los Dockerfile**, con un
-  `warning` visible en la corrida, en lugar de fallar. Existen en otra rama y,
-  hasta que se junten, compilar y probar siguen corriendo igual.
-- **`make test`** es un alias de `make pruebas`, que ya usaba el Dockerfile.
+**Se salta la construcción de imágenes si faltan los Dockerfile**, con un warning visible en la corrida, en lugar de fallar. Se dejó de protección. Hoy los dos Dockerfile existen y las imágenes sí se construyen.
 
 **Qué se comprobó.** Los pasos se reprodujeron en local: el motor compila con
-`-Werror` sin un solo aviso, pasan `make test` y las 15 pruebas del
+`-Werror` sin un solo aviso, pasan `make test` y las 20 pruebas del
 trabajador, se construyen las dos imágenes y la prueba del contenedor pasa sus
-doce comprobaciones. **El flujo no se ha ejecutado todavía en GitHub Actions.**
-
-<!-- PENDIENTE (Persona 2): enlace a la primera corrida en verde de `probar` en GitHub Actions. -->
+doce comprobaciones. El flujo se ejecutó en GitHub Actions y quedó en verde, porque desplegar lo llama con needs: probar (corrida enlazada en la sección 4.3).
 
 ### 4.1. Autenticación en Google Cloud
 
@@ -556,7 +541,7 @@ puede modificar con `apply`, así que el segundo despliegue fallaría con
 `field is immutable`. Además, correría el lote de 64 imágenes en cada push. El
 Job lo crea `medir.sh`, con la imagen que el flujo dejó desplegada.
 
-**Evidencia.** Corrida de `desplegar`:(https://github.com/PaulaJ2006/infra-2026-2-proyecto-filtros/actions/runs/49148259730)
+**Evidencia.** Corrida de [`desplegar`](https://github.com/PaulaJ2006/infra-2026-2-proyecto-filtros/actions/runs/49148259730) en verde.
 
 | Imagen | Etiqueta (hash del commit) | Digest |
 |---|---|---|
