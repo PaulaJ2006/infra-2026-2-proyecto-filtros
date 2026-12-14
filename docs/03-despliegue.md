@@ -105,7 +105,85 @@ decisiones del archivo:
 | `../../mediciones` montado en `/mediciones` | `servicio.csv` queda en el repositorio, listo para versionarse. |
 | `TRABAJADORES` como variable | El despachador no puede saber cuántas réplicas hay; el número se le pasa solo para que lo escriba en `servicio.csv`. |
 
-<!-- PENDIENTE (Persona 1): throughput local con 1 y 4 trabajadores. -->
+### 2.1. Throughput local
+ 
+**Máquina.** Intel Core i5-1235U (10 núcleos y 12 hilos; híbrido, con 2 núcleos
+de rendimiento y 8 de eficiencia), Windows 11 versión 26h2. Docker Desktop
+(WSL2) con 12 CPUs y unos 3,9 GB de RAM disponibles. El servidor de SonarQube
+estuvo detenido durante la medición.
+ 
+**Método.** El mismo lote de 64 imágenes de 1024x1024, la cadena
+`gris,gaussiano,sobel,otsu`, `CONCURRENCIA=8` y 2 hilos de OpenMP por
+trabajador, cada uno con un límite de 2 CPU. Para cada número de trabajadores
+(1 y 4) se hizo una corrida de calentamiento que se descartó, y después 5
+corridas alternando las dos configuraciones, para que cualquier deriva de la
+máquina (temperatura, tareas de fondo) les tocara a las dos. El throughput es
+$X = 64 / T$ con $T$ la **mediana** de las 5 corridas. Los segundos son los que
+mide el despachador, sin incluir la generación del lote. Datos crudos en
+[`mediciones/servicio.csv`](../mediciones/servicio.csv).
+ 
+| Trabajadores | Las 5 corridas (s) | Mediana (s) | Imágenes/s |
+|---|---|---|---|
+| 1 | 4,80 · 5,09 · 5,45 · 5,61 · 5,71 | 5,45 | **11,75** |
+| 4 | 0,98 · 1,06 · 1,08 · 1,26 · 1,41 | 1,08 | **59,01** |
+ 
+Con 4 trabajadores el throughput es 5,02 veces el de 1, es decir, una
+eficiencia $E = 5{,}02 / 4 \approx 1{,}26$. Una eficiencia mayor que 1 no
+significa que el sistema escale mejor que lo ideal; significa que **la
+configuración de un trabajador está penalizada**, y el despachador reporta el
+motivo en el tiempo medio del motor (cabecera `X-Tiempo-Ms`), tomado de la
+última ronda de cada configuración. Con la ley de Little, $R = N / X$, con
+$N = 8$ peticiones en vuelo:
+ 
+| Trabajadores | En vuelo por trabajador | Tiempo medio del motor (ms) | Tiempo por petición (ms) | Resto (ms) |
+|---|---|---|---|---|
+| 1 | 8 | 457 | 701 | 244 |
+| 4 | 2 | 82 | 158 | 76 |
+ 
+- **Con un trabajador, el motor compite consigo mismo.** Ocho peticiones llegan
+  a la vez a un contenedor limitado a 2 CPU, y cada una lanza el motor con 2
+  hilos: unos 16 hilos para 2 núcleos. Cada imagen tarda 457 ms. Con 4
+  trabajadores quedan 2 peticiones por contenedor y el motor baja a 82 ms, 5,6
+  veces menos. Como el tiempo del motor baja más que el número de trabajadores
+  sube, el speedup sale superlineal.
+- **Por qué sale tan caro compartir.** La explicación probable es la
+  sobresuscripción: los hilos de OpenMP esperan unos a otros en las barreras
+  del motor, y cuando hay más hilos que núcleos esa espera consume CPU que no
+  avanza el trabajo, además de que el límite de CPU del contenedor frena a los
+  hilos. **No se midió** (no se corrió el motor solo y sin contención en esta
+  máquina, ni se usó `perf`), así que es una hipótesis coherente con los
+  números y no una prueba.
+- **La comparación justa es contra el mismo trabajo.** Lo que dice la tabla es
+  que, con 8 peticiones simultáneas, repartirlas entre 4 contenedores rinde 5
+  veces más que apilarlas en uno. No dice que cada CPU extra valga más de lo
+  normal.
+ 
+**Límites de la medición.** Una sola máquina, cuyos cuatro "trabajadores"
+comparten los mismos 12 hilos (los 4 contenedores piden 8 de ellos, y quedan
+4 para el despachador, Docker y el sistema), no son cuatro máquinas. Con 4
+trabajadores el lote dura cerca de 1 s, y por eso las corridas se dispersan
+más (de 0,98 a 1,41 s, contra 4,80 a 5,71 s con uno). La CPU híbrida puede
+poner un hilo en un núcleo de eficiencia o en uno de rendimiento, y no se
+controló. Por eso se reporta la mediana y se muestran las 5 corridas.
+ 
+**Reproducir**, desde la raíz del repositorio (PowerShell):
+ 
+```powershell
+$c = "deploy/local/docker-compose.yml"
+foreach ($n in 1,4) {                       # calentamiento
+  $env:TRABAJADORES = $n
+  docker compose -f $c up --scale trabajador=$n --abort-on-container-exit --exit-code-from despachador *> $null
+  docker compose -f $c down *> $null
+}
+Remove-Item mediciones\servicio.csv -ErrorAction SilentlyContinue
+1..5 | ForEach-Object {                     # 5 rondas alternadas
+  foreach ($n in 1,4) {
+    $env:TRABAJADORES = $n
+    docker compose -f $c up --scale trabajador=$n --abort-on-container-exit --exit-code-from despachador *> "log-$n.txt"
+    docker compose -f $c down *> $null
+  }
+}
+```
 
 ## 3. Kubernetes en GKE
 
@@ -182,7 +260,57 @@ de una hora. Evidencia en [`cluster.txt`](../mediciones/nube/cluster.txt)
 (creación) y [`apagado.txt`](../mediciones/nube/apagado.txt) (clústeres,
 máquinas y discos, vacíos).
 
-<!-- PENDIENTE (Persona 1): Deployment, Service y ConfigMap, con la justificación de requests y limits. -->
+### Manifiestos del trabajador
+ 
+Tres archivos en `deploy/nube/` declaran lo que el trabajador necesita en el
+clúster:
+ 
+| Archivo | Qué declara |
+|---|---|
+| [`configmap.yaml`](../deploy/nube/configmap.yaml) | `OMP_NUM_THREADS`, la cadena de filtros por defecto y la concurrencia del despachador |
+| [`trabajador-deployment.yaml`](../deploy/nube/trabajador-deployment.yaml) | Tres réplicas del trabajador, sondas, requests y limits |
+| [`trabajador-service.yaml`](../deploy/nube/trabajador-service.yaml) | Un Service `ClusterIP` llamado `trabajador` en el puerto 8000 |
+ 
+**ConfigMap.** Los ajustes viven fuera de las imágenes, de modo que cambiar los
+hilos o la cadena de filtros no obliga a reconstruir nada. El trabajador lee
+`OMP_NUM_THREADS` con `configMapKeyRef`; el despachador lee `FILTROS` y
+`CONCURRENCIA` del mismo ConfigMap.
+ 
+**Deployment.** Mantiene tres réplicas iguales. La estrategia de actualización
+usa `maxUnavailable: 0` y `maxSurge: 1`: se levanta una réplica nueva y solo
+cuando está lista se retira una vieja, así que siempre hay tres atendiendo.
+ 
+**Requests y limits.** El *request* es lo que el planificador reserva al decidir
+en qué nodo cabe la réplica; el *limit* es lo máximo que puede usar.
+ 
+| Recurso | Request | Limit | Justificación |
+|---|---|---|---|
+| CPU | 1 | 2 | El motor corre con 2 hilos de OpenMP. Con un límite menor, Kubernetes frenaría los hilos (*throttling*) y las mediciones saldrían falsas. El request de 1 deja que las réplicas quepan en nodos de 4 vCPU junto al resto de pods del sistema. |
+| Memoria | 256 Mi | 512 Mi | Una petición en vuelo guarda la imagen de entrada (~3 MB), un archivo temporal, el proceso del motor con su imagen intermedia en `double` y la salida. Con ocho peticiones simultáneas sobre una sola réplica se estimaron unos 250-300 MB. |
+| Disco temporal | 256 Mi | 1 Gi | El trabajador escribe en `/tmp` la imagen que recibe y la que devuelve, unos 4 MB por petición. |
+ 
+**Las cifras de memoria y disco son estimaciones** hechas a partir del tamaño de
+las imágenes. No se verificaron con `kubectl top pods`: el clúster se borró
+justo después de las dos mediciones, para cuidar el crédito. Que ninguna réplica
+se reiniciara en la corrida (0 reinicios en el resumen de `desplegar`) indica
+que el límite de memoria no se alcanzó, pero no dice cuánto sobraba.
+ 
+**Sondas.** *Liveness* consulta `/healthz` y reinicia el contenedor si falla
+tres veces seguidas. *Readiness* consulta `/readyz` y, mientras no responda 200,
+el Service no le envía peticiones, pero no lo reinicia. Son dos preguntas
+distintas: "¿sigues vivo?" y "¿puedes atender ya?". El `timeoutSeconds` de 3 es
+holgado porque, con los hilos de OpenMP al límite de CPU, responder tarda más.
+ 
+**Service.** Un `ClusterIP` llamado `trabajador` en el puerto 8000. El
+despachador siempre pide a `http://trabajador:8000` y Kubernetes escoge una
+réplica lista; es el único reparto de carga del proyecto. Solo es alcanzable
+desde dentro del clúster, que es lo que hace falta. Es el mismo nombre que en
+Compose, así que el despachador no cambia entre los dos entornos.
+ 
+Un Service `ClusterIP` reparte por **conexión TCP**, no por petición. Aquí no es
+un problema: el despachador llama a `urllib.request.urlopen` en cada imagen, que
+abre una conexión nueva por petición, así que cada una de las 64 peticiones se
+reparte por separado.
 
 ### El Job del despachador y el PersistentVolumeClaim
 
@@ -458,7 +586,109 @@ evidencia con el clúster ya apagado no dispara un despliegue que fallaría.
 
 ## 5. Calidad de código con SonarQube
 
-<!-- PENDIENTE (Persona 1): configuración, evidencia y los dos hallazgos corregidos. -->
+### 5.1. Configuración
+ 
+- **Servidor:** la imagen oficial `sonarqube:community` en un contenedor,
+  declarado en
+  [`deploy/local/docker-compose.sonar.yml`](../deploy/local/docker-compose.sonar.yml),
+  con volúmenes para que el proyecto y el token sobrevivan a un reinicio. Se
+  desactiva la comprobación de arranque `vm.max_map_count` de Elasticsearch
+  porque Docker Desktop en Windows no siempre trae ese parámetro; solo es
+  aceptable en un equipo de desarrollo.
+- **Proyecto:** [`sonar-project.properties`](../sonar-project.properties) en la
+  raíz, con la clave `infra-filtros`, todo el repositorio como fuente y
+  exclusiones para documentación, mediciones e imágenes.
+- **Escáner:** la imagen oficial `sonarsource/sonar-scanner-cli`, lanzada contra
+  el servidor local.
+- **Credenciales:** el token no está en ningún archivo del repositorio; se pasa
+  por la variable de entorno `SONAR_TOKEN` al lanzar el escáner.
+ 
+```powershell
+docker compose -f deploy/local/docker-compose.sonar.yml up -d
+docker run --rm -e SONAR_HOST_URL="http://host.docker.internal:9000" -e SONAR_TOKEN=$env:SONAR_TOKEN -v "${PWD}:/usr/src" sonarsource/sonar-scanner-cli
+```
+ 
+### 5.2. Evidencia del análisis
+ 
+![Panel Overview del proyecto antes de las correcciones parte 1](capturas/sonar-overview-antes1.png)
+
+![Panel Overview del proyecto antes de las correcciones parte 2](capturas/sonar-overview-antes2.png)
+
+![Panel Overview del proyecto antes de las correcciones parte 3](capturas/sonar-overview-antes3.png)
+ 
+![Pestaña Issues con los hallazgos de los manifiestos antes de corregir parte 1](capturas/sonar-issues1.png)
+
+![Pestaña Issues con los hallazgos de los manifiestos antes de corregir parte 2](capturas/sonar-issues2.png)
+ 
+El análisis cubrió los archivos de Python y de YAML (los manifiestos de Kubernetes y los de Compose). El motor en C++ no se analizó: según la documentación de SonarSource, el análisis de C/C++ no está disponible en la edición Community. El motor lo validan `-Wall` `-Wextra` `-Werror` y las pruebas del flujo `probar`, no SonarQube.
+ 
+### 5.3. Hallazgos corregidos
+ 
+#### Hallazgo 1: token de la cuenta de servicio montado sin necesidad
+ 
+- **Regla:** *Bind this resource's automounted service account to RBAC or
+  disable automounting.* Severidad media. Archivo:
+  `deploy/nube/trabajador-deployment.yaml`.
+- **Por qué es un problema:** por defecto, Kubernetes monta en cada pod un token
+  para hablar con la API del clúster. El trabajador solo recibe imágenes por
+  HTTP y nunca usa esa API; si alguien lograra ejecutar código dentro del
+  contenedor, tendría una credencial del clúster a mano.
+- **Corrección:** se desactiva el montaje.
+ 
+```yaml
+# Antes
+    spec:
+      containers:
+        - name: trabajador
+ 
+# Después
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: trabajador
+```
+ 
+#### Hallazgo 2: sin request ni límite de almacenamiento temporal
+ 
+- **Regla:** *Specify a storage request / limit for this container.* Severidad
+  media. Archivo: `deploy/nube/trabajador-deployment.yaml`.
+- **Por qué es un problema:** el contenedor tenía límites de CPU y memoria pero
+  no de disco temporal. Sin límite, un contenedor descontrolado puede llenar el
+  disco del nodo y afectar a los demás pods.
+- **Corrección:** se reservan 256 Mi y se limita a 1 Gi de `ephemeral-storage`.
+  Con el límite, Kubernetes desaloja solo esa réplica. 
+ 
+```yaml
+# Antes
+            requests:
+              cpu: "1"
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+ 
+# Después
+            requests:
+              cpu: "1"
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+              ephemeral-storage: 1Gi
+```
+ 
+El análisis marcó también dos hallazgos de las mismas reglas (montaje del token y límite de almacenamiento) en `despachador-job.yaml`. No se corrigieron en esta entrega: ese manifiesto es del despachador y no se modificó para Sonar. Lo único que se cambió en el Job fue que lea `FILTROS` y `CONCURRENCIA` del ConfigMap, para que esos valores tengan una sola fuente. No fue un hallazgo de Sonar.
+
+![Pestaña Issues después de relanzar el escáner, sin esos hallazgos: ya no aparecen los hallazgos del Deployment del trabajador](capturas/sonar-issues-despues.png)
+ 
+![Panel Overview después de las correcciones parte 1](capturas/sonar-overview-despues1.png)
+
+![Panel Overview después de las correcciones parte 2](capturas/sonar-overview-despues2.png)
+
+![Panel Overview después de las correcciones parte 3](capturas/sonar-overview-despues3.png)
+
+![Panel Overview después de las correcciones parte 4](capturas/sonar-overview-despues4.png)
 
 ## 6. Throughput de los cuatro escenarios
 
@@ -471,10 +701,15 @@ $$
 
 | Entorno | Trabajadores | Hilos por trabajador | Concurrencia | Imágenes | Segundos | Imágenes/s |
 |---|---|---|---|---|---|---|
-| Local | 1 | 2 | 8 | 64 | | |
-| Local | 4 | 2 | 8 | 64 | | |
+| Local | 1 | 2 | 8 | 64 | 5,45 | 11,75 |
+| Local | 4 | 2 | 8 | 64 | 1,08 | 59,01 |
 | GKE | 1 | 2 | 8 | 64 | 6,45 | 9,92 |
 | GKE | 3 | 2 | 8 | 64 | 3,90 | 16,43 |
+
+Las filas locales son la **mediana de 5 corridas** (sección 2.1). Las de GKE son
+una sola corrida por configuración, y los dos entornos no usan el mismo número
+de trabajadores (1 y 4 en local, 1 y 3 en GKE), así que se comparan por la
+forma del escalado y no por el valor absoluto.
 
 ### 6.1. Medición en GKE
 
@@ -549,6 +784,40 @@ vuelo durante todo el lote, $R = N / X$, es decir, 8 / 9,92 y 8 / 16,43.
   Service muestra los 3 pods como endpoints, y la caída del tiempo del motor
   es la que daría un reparto parejo, pero los logs no dicen cuántas imágenes
   atendió cada pod. En Compose, con 3 réplicas y 12 imágenes, quedó 3, 4 y 5.
+
+### 6.3. Comparación local y GKE
+ 
+| Entorno | Trabajadores | Imágenes/s | Escalado contra 1 trabajador | Eficiencia |
+|---|---|---|---|---|
+| Local | 1 → 4 | 11,75 → 59,01 | 5,02 veces | 1,26 |
+| GKE | 1 → 3 | 9,92 → 16,43 | 1,66 veces | 0,55 |
+ 
+Con un trabajador los dos entornos rinden parecido (11,75 y 9,92 imágenes/s):
+en ambos el contenedor tiene el mismo límite de 2 CPU y recibe las mismas 8
+peticiones. La diferencia aparece al escalar, y viene de la parte que no es el
+motor:
+ 
+| Entorno | Trabajadores | Motor (ms) | Por petición (ms) | Resto (ms) |
+|---|---|---|---|---|
+| Local | 1 | 457 | 701 | 244 |
+| Local | 4 | 82 | 158 | 76 |
+| GKE | 1 | 448 | 806 | 358 |
+| GKE | 3 | 162 | 487 | 325 |
+ 
+(Local, de la última ronda de cada configuración; GKE, de las cifras de la
+sección 6.2.)
+ 
+- **El motor se comporta igual en los dos:** con un trabajador tarda unos
+  450 ms por la sobresuscripción, y baja a 82 ms (local, 2 peticiones por
+  contenedor) y a 162 ms (GKE, 2,7 por pod) al repartir.
+- **El resto se comporta distinto.** En local baja de 244 a 76 ms; en GKE se
+  queda en unos 340 ms con 1 y con 3 trabajadores. En local el despachador no
+  tiene límite de CPU y lee y escribe en un volumen local; en GKE tiene 0,5 CPU
+  y escribe en un disco persistente de red. Es coherente con que, en GKE, ese
+  resto fijo (despachador o disco) sea lo que frena el escalado, pero como se
+  explicó en 6.2 no se midió cuál de los dos pesa más.
+- **Por eso el escalado local parece mejor que el de la nube** aunque el
+  motor escale igual: el cuello de botella de GKE no es el cómputo.
 
 ## 7. Gasto del crédito y apagado del clúster
 
