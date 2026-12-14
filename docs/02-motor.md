@@ -9,7 +9,7 @@ todo el rango de 0 a 255. Con `N` píxeles, `h(v)` los píxeles de nivel `v` y
 `c(v) = h(0) + ... + h(v)` el histograma acumulado, el nivel de salida es
 
 $$
-O(v) = \operatorname{redondeo}\!\left(\frac{c(v) - c_{min}}{N - c_{min}} \cdot 255\right)
+O(v) = \mathrm{redondeo}\Bigl(\frac{c(v) - c_{min}}{N - c_{min}} \cdot 255\Bigr)
 $$
 
 donde `c_min` es el acumulado del primer nivel que tiene píxeles. Dos casos
@@ -255,7 +255,7 @@ El desenfoque gaussiano pesa la vecindad con una campana en vez de promediarla
 plana. Se usa el núcleo binomial de 5 posiciones
 
 $$
-k = \frac{1}{16}\,[\,1\ \ 4\ \ 6\ \ 4\ \ 1\,]
+k = \frac{1}{16}\,[1, 4, 6, 4, 1]
 $$
 
 La máscara de 5x5 es el producto exterior de `k` consigo mismo, $K(i,j) = k_i\,k_j$,
@@ -265,8 +265,10 @@ vertical:
 
 $$
 T(x,y) = \sum_{i=-2}^{2} k_i\, I(x+i,\,y)
-\qquad
-O(x,y) = \operatorname{redondeo}\!\left(\sum_{j=-2}^{2} k_j\, T(x,\,y+j)\right)
+$$
+
+$$
+O(x,y) = \mathrm{redondeo}\Bigl(\sum_{j=-2}^{2} k_j\, T(x,\,y+j)\Bigr)
 $$
 
 La forma directa hace $\sum_j\sum_i k_j\,k_i\,I(x+i,\,y+j)$ en una sola pasada.
